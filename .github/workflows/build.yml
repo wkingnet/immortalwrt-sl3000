@@ -2,10 +2,20 @@ name: Build SL-3000 ImmortalWrt 25.12
 
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'ImmortalWrt 源码 tag（留空 = 自动取上游 25.12 版本线最新正式 tag，如 v25.12.2）'
+        required: false
+        default: ''
+        type: string
   push:
     branches: [main]
     paths-ignore:
       - 'README.md'
+  # 每天 UTC 02:00（北京时间 10:00）检查上游是否发布了 25.12 版本线的新正式 tag，
+  # 有且尚未发布过本仓库 Release 时自动构建
+  schedule:
+    - cron: '0 2 * * *'
 
 permissions:
   contents: write
@@ -17,12 +27,60 @@ concurrency:
 env:
   TZ: Asia/Shanghai
   REPO_SLUG: sl3000-immortalwrt-25.12
-  # 锁定的 ImmortalWrt 源码 tag（正式版）。升级到新版本只需改这一行，例如 v25.12.3 / v26.x.0；
-  # 想跟踪 25.12 分支最新提交可改成 openwrt-25.12（版本号会显示为 25.12-SNAPSHOT）
+  # 锁定的 ImmortalWrt 正式版 tag，同时决定自动跟踪的版本线（v25.12.x）。
+  # 平时不用改：上游发布新的 v25.12.x 正式版后，定时任务会自动检测并构建。
+  # 跨大版本（如 26.x）时改成新版本线的 tag，例如 v26.1.0
   IMMORTALWRT_REF: v25.12.2
 
 jobs:
+  # 先解析要构建的源码 tag：push / 手动触发总是构建；定时触发只在出现新正式版时才构建
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
+    steps:
+      - name: 解析 ImmortalWrt 源码 tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ github.event.inputs.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 自动检测范围：IMMORTALWRT_REF 为 vX.Y.Z 时，跟踪同版本线的 vX.Y.* 正式 tag（不含 rc）
+          prefix=$(printf '%s' "$IMMORTALWRT_REF" | sed -nE 's/^(v[0-9]+\.[0-9]+)\.[0-9]+$/\1/p')
+          latest_tag=""
+          if [ -n "$prefix" ]; then
+            latest_tag=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
+              | sed -nE "s#.*refs/tags/(${prefix//./\\.}\.[0-9]+)\$#\1#p" | sort -V | tail -n1)
+          fi
+          latest_tag=${latest_tag:-$IMMORTALWRT_REF}
+          echo "跟踪版本线: ${prefix:-$IMMORTALWRT_REF} | 上游最新正式 tag: $latest_tag | 锁定值: $IMMORTALWRT_REF"
+
+          if [ -n "$INPUT_REF" ]; then
+            ref="$INPUT_REF"; should_build=true; reason="手动指定 ref"
+          elif [ "$EVENT_NAME" = "schedule" ]; then
+            ver="${latest_tag#v}"
+            released=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' 2>/dev/null || true)
+            if [ "$(printf '%s\n' "$released" | grep -c "^v${ver}-")" -gt 0 ]; then
+              ref="$latest_tag"; should_build=false; reason="已发布过 ${ver}，跳过"
+            else
+              ref="$latest_tag"; should_build=true; reason="发现未发布过的新正式版 ${ver}"
+            fi
+          else
+            # push / 手动 Run workflow：总是构建上游最新正式 tag（同为 25.12 线，可复现）
+            ref="$latest_tag"; should_build=true; reason="push / 手动触发"
+          fi
+          echo "事件: $EVENT_NAME | 使用 tag: $ref | 是否构建: $should_build（$reason）"
+          {
+            echo "ref=$ref"
+            echo "should_build=$should_build"
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: resolve
+    if: needs.resolve.outputs.should_build == 'true'
     # 公开仓库的 runner 是 4 vCPU / 16 GB / 14 GB 空闲磁盘；私有仓库只有 2 vCPU，会更慢
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -47,13 +105,13 @@ jobs:
             python3-setuptools rsync swig unzip zlib1g-dev file wget curl \
             qemu-utils upx-ucl libelf-dev
 
-      - name: 克隆 ImmortalWrt 源码（${{ env.IMMORTALWRT_REF }}）
+      - name: 克隆 ImmortalWrt 源码（${{ needs.resolve.outputs.ref }}）
         run: |
-          git clone -b "$IMMORTALWRT_REF" --depth 1 \
+          git clone -b "${{ needs.resolve.outputs.ref }}" --depth 1 \
             https://github.com/immortalwrt/immortalwrt.git openwrt
           cd openwrt
           mkdir -p dl
-          echo "源码 ref: $IMMORTALWRT_REF"
+          echo "源码 tag: ${{ needs.resolve.outputs.ref }}"
           echo "源码版本: $(git log -1 --format='%h %ci %s')"
 
       - name: 应用 SL-3000 设备支持
@@ -86,14 +144,14 @@ jobs:
           grep -q '^CONFIG_PACKAGE_luci-app-wol=y' .config
           grep -q '^CONFIG_PACKAGE_etherwake=y' .config
 
-      # 缓存 dl/：configs 或 patch 变化时缓存键失效，自动重新下载
+      # 缓存 dl/：tag、configs 或 patch 变化时缓存键失效，自动重新下载
       - name: 缓存下载目录 dl
         uses: actions/cache@v4
         with:
           path: openwrt/dl
-          key: dl-${{ env.IMMORTALWRT_REF }}-${{ hashFiles('configs/sl3000-emmc.config', 'patch/**') }}
+          key: dl-${{ needs.resolve.outputs.ref }}-${{ hashFiles('configs/sl3000-emmc.config', 'patch/**') }}
           restore-keys: |
-            dl-${{ env.IMMORTALWRT_REF }}-
+            dl-${{ needs.resolve.outputs.ref }}-
 
       - name: 下载源码包
         run: |
@@ -123,7 +181,7 @@ jobs:
         run: |
           cd openwrt
           # 读取 ImmortalWrt 版本号（include/version.mk 里 VERSION_NUMBER 的默认值：
-          # tag 构建即该正式版号如 25.12.2；跟踪分支时应为 25.12-SNAPSHOT）
+          # tag 构建即该正式版号，如 v25.12.2 → 25.12.2；分支构建时为 25.12-SNAPSHOT）
           VER=$(sed -nE 's/^VERSION_NUMBER:=.*,([^,)]+)\)$/\1/p' include/version.mk | head -1)
           [ -n "$VER" ] || VER=SNAPSHOT
           echo "ImmortalWrt 版本号: $VER"
@@ -152,11 +210,12 @@ jobs:
       - name: 发布 Release
         env:
           GH_TOKEN: ${{ github.token }}
+          SRC_REF: ${{ needs.resolve.outputs.ref }}
         run: |
           TAG="v${IMMORTALWRT_VERSION}-$(date +%Y.%m.%d-%H%M)"
           gh release create "$TAG" out/*.bin out/sha256sums.txt \
             --title "SL-3000 ImmortalWrt ${IMMORTALWRT_VERSION} $TAG" \
-            --notes "自动构建产物（ImmortalWrt ${IMMORTALWRT_VERSION}，ref: ${IMMORTALWRT_REF}，MT7981B + MT7976CN）。
+            --notes "自动构建产物（ImmortalWrt ${IMMORTALWRT_VERSION}，tag: ${SRC_REF}，MT7981B + MT7976CN）。
 
           设备：sl_3000-emmc（eMMC，U-Boot + GPT: kernel 32M / rootfs 2G / storage）
           预装：luci-theme-argon、luci-app-wol（自动含 etherwake）
