@@ -32,7 +32,7 @@
 | --- | --- |
 | 目标设备 | `sl_3000-emmc`（SL-3000 eMMC，U-Boot + GPT 布局） |
 | 系统 | ImmortalWrt 25.12 最新正式版（当前 `25.12.2`，内核 6.12；自动跟踪上游 25.12 版本线的新正式 tag 并构建） |
-| 存储布局 | eMMC GPT：`kernel` 32M @4M、`rootfs` 2G @36M、`storage` @2036M 起（大小不限；bydd GPT 为剩余全部 ~113G） |
+| 存储布局 | eMMC GPT：`kernel` 32 MiB @扇区 17408、`rootfs` 2000 MiB @扇区 82944、数据区 @扇区 4179968（~114.3 GiB），见[随附 GPT](#2-emmc-gpt-分区固件按分区名-kernel--rootfs-定位)；也兼容社区另一布局（kernel@8192、rootfs@73728、storage@4169728） |
 | 无线驱动 | `kmod-mt7915e` + `kmod-mt7981-firmware` + `mt7981-wo-firmware`（MT7981B + MT7976CN，2.4G/5G） |
 | 无线校准（EEPROM） | 读取**本机 SPI-NOR 的 Factory 分区**（`0x180000` 起 `0x1000` 字节，`nvmem` cell `eeprom_factory_0`），**镜像里不含任何人的校准文件** |
 | MAC 地址 | 取自 NOR Factory `0x04`：2.4G=`0x04`、5G=`0x04+1`、LAN(gmac0)=`0x04-1`、WAN=`0x04-2` |
@@ -46,6 +46,10 @@
 
 ```
 .
+├── 原厂固件刷机/                         # 从原厂固件首次刷机用（社区方案文件）
+│   ├── nl_wr8103-sysbackup-ssh.bin       # 原厂配置备份：导入后开启 SSH
+│   ├── spinor_fip_by.bin                 # U-Boot（写入 NOR 的 FIP 分区）
+│   └── sl3000-emmc_single-boot_rootfs2G_114G_GPT.bin  # eMMC GPT（kernel / rootfs / 数据区）
 ├── .github/workflows/build.yml          # GitHub Actions 云编译 workflow
 ├── configs/sl3000-emmc.config           # 编译配置种子（目标设备 + 软件包）
 ├── diy/
@@ -74,16 +78,16 @@
 
 ## 刷机前提
 
-> 本固件仅适用于 **SL-3000 eMMC**（设备标识 `sl,3000-emmc`），且**硬件与分区布局必须与下面表格一致**（`kernel`/`rootfs` 起始扇区与大小完全一致，`storage` 只需起始扇区一致）。
-> 原因：无线驱动靠本机 SPI-NOR 的 `Factory` 校准区工作，系统启动/升级靠 eMMC GPT 的分区名和位置工作——
+> 本固件仅适用于 **SL-3000 eMMC**（设备标识 `sl,3000-emmc`）。硬件必须满足下面表格；eMMC GPT 必须包含名为 `kernel`、`rootfs` 的分区，NOR 必须有原厂 `Factory` 校准分区（`0x180000`、`0x200000`）。
+> 原因：无线驱动靠本机 SPI-NOR 的 `Factory` 校准区工作，系统启动/升级靠 eMMC GPT 的分区名工作——
 > 分区对不上，轻则刷完**没有无线**（读不到校准 EEPROM），重则起不来或 sysupgrade 失败。
 >
-> 本节的硬件与分区条件整理自 Kwrt 的 SL-3000 eMMC 说明
+> 本节的硬件与分区条件部分整理自 Kwrt 的 SL-3000 eMMC 说明
 > （[qingmuhy744/Kwrt · devices/sl3000_emmc/README.md](https://github.com/qingmuhy744/Kwrt/blob/25.12/devices/sl3000_emmc/README.md)），
 > 适用于所有基于同一布局的 SL-3000 eMMC 主线固件（包括本仓库）。
 >
-> 本固件针对的是**已经刷好 U-Boot 和 eMMC GPT** 的 SL-3000（"玩数码的阿三"方案 / bydd GPT）。
-> 如果你的机器还是原厂系统，请先完成 U-Boot 和 GPT 的刷入（见第 4 节；详细步骤见 [刷机步骤 → 方式 0](#方式-0从原厂固件开始首次刷机先刷-uboot--emmc-gpt)），再刷本固件。
+> 本固件针对的是**已经刷好 U-Boot 和 eMMC GPT** 的 SL-3000（"玩数码的阿三"方案）。
+> 如果你的机器还是原厂系统，请先完成 U-Boot 和 GPT 的刷入：本仓库 `原厂固件刷机/` 已随附所需文件，见第 4 节概览和 [刷机步骤 → 方式 0](#方式-0从原厂固件开始首次刷机先刷-uboot--emmc-gpt) 的详细步骤。
 
 ### 1. 硬件前提（逐项核对）
 
@@ -96,46 +100,51 @@
 | U-Boot | NOR `FIP` 分区已刷 U-Boot，可进 WebUI（`192.168.1.1`） | 按住 RESET 通电 10–15 秒，电脑设 `192.168.1.100` 能打开页面 |
 | 其他 | 不要重刷分区表（GPT）；不要动 NOR 的 `BL2` / `FIP` / `Factory` 分区 | — |
 
-### 2. eMMC GPT 分区（kernel/rootfs 必须完全一致，storage 只需起始扇区一致）
+### 2. eMMC GPT 分区（固件按分区名 `kernel` / `rootfs` 定位）
 
-| 设备 | GPT 分区名（PARTLABEL） | 起始扇区 | 扇区数 | 大小 | 起始偏移 |
+本仓库随附 `原厂固件刷机/sl3000-emmc_single-boot_rootfs2G_114G_GPT.bin`（下称**随附 GPT**，17408 字节），首次从原厂刷机时写入，布局如下：
+
+| 分区 | GPT 分区名（PARTLABEL） | 起始扇区 | 扇区数 | 大小 | 起始偏移 |
 | --- | --- | --- | --- | --- | --- |
-| `mmcblk0p1` | `kernel` | `8192` | `65536` | 32 MiB | 4 MiB |
-| `mmcblk0p2` | `rootfs` | `73728` | `4096000` | 2000 MiB | 36 MiB |
-| `mmcblk0p3` | `storage` | `4169728` | 不限 | 不限（bydd GPT 为剩余全部 ~113 GiB） | 2036 MiB |
+| `mmcblk0p1` | `u-boot-env` | `8192` | `1024` | 512 KiB | 4 MiB |
+| `mmcblk0p2` | `factory` | `9216` | `4096` | 2 MiB | 4.5 MiB |
+| `mmcblk0p3` | `fip` | `13312` | `4096` | 2 MiB | 6.5 MiB |
+| `mmcblk0p4` | `kernel` | `17408` | `65536` | 32 MiB | 8.5 MiB |
+| `mmcblk0p5` | `rootfs` | `82944` | `4096000` | 2000 MiB | 40.5 MiB |
+| `mmcblk0p6` | （未命名，数据区） | `4179968` | `239773696` | ~114.3 GiB | 2041 MiB |
 
 判断标准：
 
-- `kernel`、`rootfs`：**起始扇区和扇区数都必须完全一致**（`8192`/`65536`、`73728`/`4096000`）
-- `storage`：只需保证**起始扇区 `4169728`**，大小不限（bydd GPT 默认为剩余全部；自行调整过大小也可以，只要不和其他分区重叠）
+- **分区名必须一致**：必须存在名为 `kernel` 和 `rootfs` 的分区（小写，区分大小写）。固件用 `find_mmc_part` 按名字查找，设备树启动参数也是 `root=PARTLABEL=rootfs`
+- **容量足够**：`kernel` 至少能放下内核 FIT（随附 32 MiB）；`rootfs` 至少能放下 rootfs 镜像并留出 overlay 空间（随附 2000 MiB）
+- **起始扇区没有硬性要求**：只要 `kernel`/`rootfs` 名字和容量满足即可。例如社区另一种 bydd/Kwrt 布局（没有 `u-boot-env`/`factory`/`fip`，`kernel` 起始 `8192` / `65536` 扇区、`rootfs` 起始 `73728` / `4096000` 扇区、`storage` 起始 `4169728`）也能直接用
+- 随附 GPT 的 `p6` 数据区没有名字、大小约 114.3 GiB；固件不使用也不格式化它，里面原有的数据保持不动
 
-核对命令（在当前系统 SSH 里执行，任一即可）：
+核对命令（刷好后在当前系统 SSH 里执行）：
 
 ```bash
-ls -l /dev/disk/by-partlabel/    # 应有 kernel  rootfs  storage
-cat /proc/partitions             # mmcblk0p1/p2 的块数应为 65536、4096000；p3 大小不限
-for p in 1 2 3; do
-  echo "p$p start=$(cat /sys/block/mmcblk0/mmcblk0p$p/start) size=$(cat /sys/block/mmcblk0/mmcblk0p$p/size)"
+ls -l /dev/disk/by-partlabel/     # 随附 GPT：u-boot-env  factory  fip  kernel  rootfs（p6 未命名）
+for n in kernel rootfs; do
+  b=$(basename "$(readlink -f /dev/disk/by-partlabel/$n)")
+  echo "$n -> $b start=$(cat /sys/block/mmcblk0/$b/start) size=$(cat /sys/block/mmcblk0/$b/size)"
 done
-# 期望：
-#   p1 start=8192    size=65536
-#   p2 start=73728   size=4096000
-#   p3 start=4169728 size=<任意，不要求等于剩余全部>
-cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
+# 随附 GPT 期望：
+#   kernel -> mmcblk0p4 start=17408 size=65536
+#   rootfs -> mmcblk0p5 start=82944 size=4096000
+cat /proc/cmdline                 # 应包含 root=PARTLABEL=rootfs rootwait
 ```
 
 注意事项：
 
-- **必须一致的项**：`kernel`、`rootfs` 的起始扇区和扇区数要完全一致；`storage` 只需起始扇区为 `4169728`（大小不限）
-- **系统升级只定位并更新 `kernel`、`rootfs` 两个分区**；不格式化、不挂载 `storage`，也不改动其中已有的旧数据
-- 本仓库**不提供也不写入** BL2、FIP、GPT、U-Boot；已有 GPT 就**不要重刷分区表**
-- 分区名必须就叫 `kernel` / `rootfs` / `storage`：`platform.sh` 的 `CI_KERNPART="kernel"`、`CI_ROOTPART="rootfs"` 与 `emmc_do_upgrade` 都按 GPT 分区名查找设备
+- **系统升级只定位并更新 `kernel`、`rootfs` 两个分区**；不格式化、不挂载数据区，也不改动其中的旧数据
+- 本仓库固件**不写入** NOR 的 `BL2` / `FIP` / `Factory`，也不写 GPT：GPT 只在从原厂首次刷机时用随附 GPT 文件写一次，之后升级**不要重刷**
+- 分区名必须就叫 `kernel` / `rootfs`：`platform.sh` 的 `CI_KERNPART="kernel"`、`CI_ROOTPART="rootfs"` 与 `emmc_do_upgrade` 都按 GPT 分区名查找设备
 
-### 3. 为什么分区必须完全一致（和无线驱动的关系）
+### 3. 为什么分区名和 NOR 分区布局很重要（和无线驱动的关系）
 
 - **无线校准（EEPROM）**：`mt7915e` 驱动在设备树 `&wifi` 上找 `nvmem-cell` 名为 `eeprom` 的单元。本固件设备树把 SPI-NOR 分区 `Factory`（`0x180000`、`0x200000`）的 `nvmem-layout` 里 `eeprom@0`（偏移 `0x0`、长度 `0x1000` 字节）绑定给它。
   如果实际 NOR 分区布局不在这个位置/大小（比如被其它固件改过分区表），MTD 里就没有正确的 `Factory` → 驱动读不到本机校准 → 回退去请求默认文件 `mediatek/mt7981_eeprom_mt7976_dbdc.bin`，日志打印 `eeprom load fail`，结果就是**没有无线**。
-- **启动与升级**：内核命令行 `root=PARTLABEL=rootfs rootwait` 要求 GPT 里存在名为 `rootfs` 的分区；`sysupgrade` 的 `emmc_do_upgrade` 按 `kernel`、`rootfs` 分区名写入。
+- **启动与升级**：内核命令行 `root=PARTLABEL=rootfs rootwait` 要求 GPT 里存在名为 `rootfs` 的分区；`sysupgrade` 的 `emmc_do_upgrade` 按 `kernel`、`rootfs` 分区名写入。起始扇区不是写死的，GPT 布局只要保证这两个名字存在、容量足够就可启动和升级。
 - **设备匹配**：镜像 `CONTROL` 中 `BOARD=sl_3000-emmc`，须与设备 `/tmp/sysinfo/board_name`（来自 DTS `compatible` = `sl,3000-emmc`）一致才能通过升级校验。
 - 内核配置层面：本固件已启用 `CONFIG_NVMEM=y`、`CONFIG_NVMEM_LAYOUTS=y`（nvmem 读取 `Factory` 所需）。
   Kwrt 还固定启用了 `CONFIG_MTD_SPI_NOR_SWP_KEEP=y`（保持 NOR 写保护状态不被改动）；本仓库当前构建为内核默认（未启用）——不影响只读读取 `Factory`，如需严格对齐可自行在内核配置中加入。
@@ -143,21 +152,29 @@ cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
 
 ### 4. 还没刷 U-Boot / GPT 的话（从原厂开始）
 
-大致流程（社区教程，供参考，风险自负）：
+本仓库 `原厂固件刷机/` 已随附所需文件（社区方案，按原样使用）：
 
-1. **开 SSH**：在原厂后台「管理 → 备份/升级」导入 `nl_wr8103-sysbackup-ssh.bin` 配置备份，重启后 Dropbear SSH 开启。
+| 文件 | 作用 |
+| --- | --- |
+| `原厂固件刷机/nl_wr8103-sysbackup-ssh.bin` | 原厂配置备份：在原厂后台「恢复配置」导入，重启后开启 Dropbear SSH |
+| `原厂固件刷机/spinor_fip_by.bin` | U-Boot：写入 SPI-NOR 的 `FIP` 分区 |
+| `原厂固件刷机/sl3000-emmc_single-boot_rootfs2G_114G_GPT.bin` | eMMC GPT：`u-boot-env` / `factory` / `fip` / `kernel` / `rootfs` / 数据区布局（见上表） |
+
+大致流程（详细步骤、校验和注意事项见 [刷机步骤 → 方式 0](#方式-0从原厂固件开始首次刷机先刷-uboot--emmc-gpt)，风险自负）：
+
+1. **开 SSH**：在原厂后台「管理 → 备份/升级」恢复 `nl_wr8103-sysbackup-ssh.bin` 配置，重启后 SSH 可登录。
 2. **刷 U-Boot（FIP）**：把 `spinor_fip_by.bin` 传到 `/tmp`，SSH 执行
    ```bash
    mtd write /tmp/spinor_fip_by.bin FIP
    ```
 3. **进 U-Boot WebUI**：按住 RESET 通电 10–15 秒进入，电脑设固定 IP `192.168.1.100`，浏览器打开 `http://192.168.1.1`：
-   - 先刷 **eMMC GPT**（`mmcblk0_GPT_bydd.bin`，即上表 `kernel`/`rootfs`/`storage` 三分区布局）
+   - 先刷 **eMMC GPT**（`sl3000-emmc_single-boot_rootfs2G_114G_GPT.bin`）
    - 再刷 **固件**（本仓库构建出的 `…sl_3000-emmc-squashfs-sysupgrade.bin`）
 4. 自动重启进入 ImmortalWrt（默认 `192.168.1.1`）。
 
 > ⚠️ **刷机前务必备份**：整片 32MB SPI-NOR（至少备份 `Factory`、`FIP`、`BL2`、`Product`、`Custom`）和 eMMC 关键区域。
 > 刷 U-Boot / GPT 有变砖风险，需 TTL 串口（115200 8N1，出厂已焊针脚）救砖。
-> 本仓库的 `patch/` 不需要你重新制作 U-Boot / GPT 文件，直接用社区现成方案即可。
+> `原厂固件刷机/` 下的文件来自社区教程分享，仅适用于 SL-3000（硬件一致时使用），刷前建议核对「方式 0」里的 SHA-256。
 > 首次从其他固件（23.05、24.10 或其他第三方固件）切入时，请先按上表核对 eMMC GPT 与 SPI-NOR 布局，正式刷入时**不要保留旧系统配置**。
 
 ---
@@ -167,7 +184,7 @@ cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
 产物文件名：`immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
 
 > GitHub Actions 构建在「收集固件」时会自动把 ImmortalWrt 版本号插入文件名前缀：
-> workflow 基于上游 25.12 版本线**最新的正式 tag** 构建（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2` 只用来确定跟踪的版本线，不是锁定构建版本），当前产物即为
+> workflow 基于上游 25.xx 版本线**最新的正式 tag** 构建（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2` 只用来确定跟踪的版本线，不是锁定构建版本），当前产物即为
 > `immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`；上游发布 `v25.12.3` 后自动变成 `immortalwrt-25.12.3-…`。
 > 下面命令里的文件名只是示例，请以实际下载到的为准。
 
@@ -175,21 +192,28 @@ cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
 
 适用：机器还是**原厂固件**，没有刷过 U-Boot 和 eMMC GPT。已经刷好 U-Boot + GPT 的机器跳过本节，直接看方式 A。
 
-> ⚠️ 本节是社区方案（"玩数码的阿三" / bydd GPT 流程）的步骤整理，涉及的 `nl_wr8103-sysbackup-ssh.bin`、`spinor_fip_by.bin`、`mmcblk0_GPT_bydd.bin` 等文件由社区分享，**本仓库不提供**（获取方式见「[参考与致谢](#参考与致谢)」里的恩山帖 / 视频教程）。
+> ⚠️ 刷机所需文件已放在本仓库 **`原厂固件刷机/`** 目录（来自社区教程分享，"玩数码的阿三" 方案 / bydd GPT 流程），按原样使用。仅适用于硬件一致的 SL-3000。
 > 刷 U-Boot / GPT 有变砖风险，请自备 **USB-TTL 串口**（115200 8N1，出厂已焊针脚）以便救砖，风险自负。
 
-**需要准备的文件**
+**需要准备的文件**（`原厂固件刷机/` 下的 3 个文件 + 本仓库构建的固件）
 
-| 文件 | 作用 |
-| --- | --- |
-| `nl_wr8103-sysbackup-ssh.bin`（或同类开 SSH 的原厂配置备份） | 在原厂后台「恢复配置」导入，重启后开启 SSH（Dropbear） |
-| `spinor_fip_by.bin` | U-Boot，写入 SPI-NOR 的 `FIP` 分区 |
-| `mmcblk0_GPT_bydd.bin` | eMMC GPT 分区表（`kernel` / `rootfs` / `storage` 布局，见[刷机前提](#刷机前提)） |
-| `immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin` | 本仓库构建的固件 |
+| 文件 | 大小 | SHA-256 | 作用 |
+| --- | --- | --- | --- |
+| `原厂固件刷机/nl_wr8103-sysbackup-ssh.bin` | 1104 B | `ba3aa99c2b15c141afff40e2164ce418e26913ce18dccfa6f7f43364d9333817` | 原厂配置备份：在原厂后台「恢复配置」导入，重启后开启 SSH（Dropbear） |
+| `原厂固件刷机/spinor_fip_by.bin` | 672345 B | `76a8e68a4e6f1240fdb813dfa7ed5f80ee3e9f22bfa1a3ae2cf043b612613c51` | U-Boot，写入 SPI-NOR 的 `FIP` 分区 |
+| `原厂固件刷机/sl3000-emmc_single-boot_rootfs2G_114G_GPT.bin` | 17408 B | `ba9db1d6525469087c769bedb81c21fe114f3a123a667250509002d5980504b8` | eMMC GPT 分区表（`u-boot-env`/`factory`/`fip`/`kernel`/`rootfs`/数据区，布局见[刷机前提 第 2 节](#2-emmc-gpt-分区固件按分区名-kernel--rootfs-定位)） |
+| `immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin` | — | 见 Actions 产物里的 `sha256sums.txt` | 本仓库构建的固件 |
+
+上传前可在电脑上核对文件完整性：
+
+```bash
+cd 原厂固件刷机
+sha256sum nl_wr8103-sysbackup-ssh.bin spinor_fip_by.bin sl3000-emmc_single-boot_rootfs2G_114G_GPT.bin
+```
 
 **步骤**
 
-1. **原厂下开启 SSH**：进原厂后台（地址以机身标签/实际为准，常见 `192.168.211.1` 或 `192.168.1.1`）→「管理 → 备份/升级」→ 恢复配置 → 上传 `nl_wr8103-sysbackup-ssh.bin`，设备自动重启。之后即可 `ssh root@<原厂IP>` 登录（口令/密钥按教程说明）。
+1. **原厂下开启 SSH**：进原厂后台（地址以机身标签/实际为准，常见 `192.168.211.1` 或 `192.168.1.1`）→「管理 → 备份/升级」→ 恢复配置 → 上传 `原厂固件刷机/nl_wr8103-sysbackup-ssh.bin`，设备自动重启。之后即可 `ssh root@<原厂IP>` 登录（口令/密钥按原厂固件默认或刷机包说明；原厂内核 5.4 左右）。
 2. **先备份**（拿到 SSH 后立刻做）：记下 `cat /proc/mtd`、`cat /proc/partitions`、`fdisk -l /dev/mmcblk0`，并把 NOR 各分区（至少 `BL2`、`Factory`、`FIP`、`Product`、`Custom`）以及 eMMC 关键区域（`boot0`、`boot1`、首尾各 1 MiB 的 GPT）回传到电脑保存。
    ```bash
    cat /proc/mtd                    # 确认 BL2 / Factory / FIP / firmware / Product / Custom 的实际编号
@@ -197,22 +221,24 @@ cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
    ```
 3. **写 U-Boot 到 NOR 的 `FIP` 分区**：
    ```bash
-   scp spinor_fip_by.bin root@<原厂IP>:/tmp/
+   scp 原厂固件刷机/spinor_fip_by.bin root@<原厂IP>:/tmp/
    ssh root@<原厂IP>
-   mtd write /tmp/spinor_fip_by.bin FIP      # 分区名必须是大写 FIP
+   mtd write /tmp/spinor_fip_by.bin FIP      # 分区名必须是大写 FIP，写错小写会变砖
    md5sum /dev/mtdX                          # X = /proc/mtd 里 FIP 的编号，核对与电脑上文件一致
    ```
    只写 `FIP`，**不要动** `BL2`、`Factory`、`Product`、`Custom`。
 4. **进入 U-Boot WebUI**：路由器断电，网线插 **LAN 口**；电脑网卡设固定 IP `192.168.1.100` / 掩码 `255.255.255.0`；**按住 RESET 键不放、通电，保持约 10–15 秒后松开**；浏览器打开 `http://192.168.1.1`。
-5. **刷 eMMC GPT**：在 U-Boot WebUI 里选择 `mmcblk0_GPT_bydd.bin` 写入分区表，按页面提示等待完成。之后核对分区布局应为：`kernel` 起始 `8192` / `65536` 扇区，`rootfs` `73728` / `4096000` 扇区，`storage` 起始 `4169728`。
+5. **刷 eMMC GPT**：在 U-Boot WebUI 里选择 `原厂固件刷机/sl3000-emmc_single-boot_rootfs2G_114G_GPT.bin` 写入分区表，按页面提示等待完成。刷完后分区布局为：`u-boot-env`、`factory`、`fip` 三个小分区，接着 `kernel` 起始 `17408` / `65536` 扇区，`rootfs` 起始 `82944` / `4096000` 扇区，数据区起始 `4179968`（未命名，~114.3 GiB）。
 6. **刷本仓库固件**：GPT 刷好后重新按第 4 步进入 U-Boot WebUI，上传 `immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin` 开始刷机。
 7. **进入系统**：等待约 1–2 分钟自动重启；把电脑网卡改回自动获取 IP，浏览器打开 `http://192.168.1.1` 进入 LuCI 设置密码，再按「[刷后验证](#刷后验证)」核对无线、分区和 IPv6 后缀。
 
 **注意**
 
 - 顺序是**先 GPT、后固件**；GPT 只需刷一次，之后升级固件**不要再刷 GPT**（直接看方式 A / B）
-- 原厂固件下 eMMC 通常只有单个大分区，写入 bydd GPT 会重新分区，原厂 eMMC 上的数据不保留
+- 原厂固件下 eMMC 通常只有单个大分区，写入随附 GPT 会重新分区，原厂 eMMC 上的数据不保留
 - 刷 U-Boot / GPT 期间**不能断电**；失败用 USB-TTL 串口（115200 8N1）救砖
+- `spinor_fip_by.bin` 写入的是 NOR 的 `FIP`（`mtd write … FIP`，大写）；不要写到 NOR 的 `firmware` 或 eMMC 分区
+- 随附 GPT 里的 `u-boot-env`、`factory`、`fip` 分区本固件不会去改；NOR 的 `Factory` 校准区仍是无线 EEPROM 的唯一来源，不要擦除
 - 另有一种保留原厂引导、把 ImmortalWrt 写入 NOR `firmware` 分区的社区玩法（见参考里的 Sonui 笔记），与本仓库的 eMMC + U-Boot 方案不同，不要混用
 
 ### 方式 A：U-Boot WebUI（推荐，跨版本切换最稳）
@@ -274,7 +300,7 @@ LuCI 里对应位置：
 
 ## 固件升级
 
-固件升级分两步：**先重新构建一次新固件，再在路由器上用 `sysupgrade` 刷入**。无论小版本还是跨大版本，GPT 分区表、U-Boot、NOR 的 `BL2`/`FIP`/`Factory` 以及 eMMC `storage` 分区都**不需要动**（升级只写 `kernel`、`rootfs` 分区）。
+固件升级分两步：**先重新构建一次新固件，再在路由器上用 `sysupgrade` 刷入**。无论小版本还是跨大版本，GPT 分区表、U-Boot、NOR 的 `BL2`/`FIP`/`Factory` 以及 eMMC 数据区都**不需要动**（升级只写 `kernel`、`rootfs` 分区）。
 
 | 场景 | 构建侧改动 | 路由器侧刷法 | 是否保留配置 |
 | --- | --- | --- | --- |
@@ -369,7 +395,7 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
 
 ### 3. 升级通用原则
 
-- 升级全程只写 eMMC 的 `kernel`、`rootfs` 分区；**不动** GPT 分区表、U-Boot、NOR `BL2`/`FIP`/`Factory`、eMMC `storage`。
+- 升级全程只写 eMMC 的 `kernel`、`rootfs` 分区；**不动** GPT 分区表、U-Boot、NOR `BL2`/`FIP`/`Factory`、eMMC 数据区。
 - 任何时候都先备份配置 + 留一份旧固件。
 - 跨大版本/跨来源切换：**不保留配置**（`-n` 或 U-Boot WebUI）。
 - 同版本线小升级（`v25.12.x → v25.12.y`）：保留配置即可；有异常再 `-n` 重刷。
