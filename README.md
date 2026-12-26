@@ -4,21 +4,21 @@
 
 ## 完整说明文档（GitHub Wiki）
 
-👉 **[SL-3000 固件文档 · Wiki 首页](https://github.com/wkingnet/immortalwrt-sl3000/wiki)**
+👉 **[SL-3000 固件文档 · Wiki 首页](/wkingnet/immortalwrt-sl3000/wiki)**
 
 | 文档章节 | 直达链接 |
 | --- | --- |
-| 固件特性、额外加入的软件包 | [固件特性](https://github.com/wkingnet/immortalwrt-sl3000/wiki/固件特性) · [额外加入的软件包](https://github.com/wkingnet/immortalwrt-sl3000/wiki/固件特性#额外加入的软件包) |
-| 目录结构 | [目录结构](https://github.com/wkingnet/immortalwrt-sl3000/wiki/目录结构) |
-| 刷机前提（硬件、eMMC GPT 分区、无线校准） | [刷机前提](https://github.com/wkingnet/immortalwrt-sl3000/wiki/刷机前提) |
-| 刷机步骤（从原厂固件开始 / U-Boot WebUI / sysupgrade） | [刷机步骤](https://github.com/wkingnet/immortalwrt-sl3000/wiki/刷机步骤) |
-| 刷后验证 | [刷后验证](https://github.com/wkingnet/immortalwrt-sl3000/wiki/刷后验证) |
-| 固件升级（小版本 / 跨大版本） | [固件升级](https://github.com/wkingnet/immortalwrt-sl3000/wiki/固件升级) |
-| GitHub Actions 云编译 | [GitHub Actions 云编译](https://github.com/wkingnet/immortalwrt-sl3000/wiki/GitHub-Actions-云编译) |
-| 本地构建（Linux / WSL2 / Docker） | [本地构建](https://github.com/wkingnet/immortalwrt-sl3000/wiki/本地构建) |
-| 定制固件 | [定制固件](https://github.com/wkingnet/immortalwrt-sl3000/wiki/定制固件) |
-| 技术细节 | [技术细节](https://github.com/wkingnet/immortalwrt-sl3000/wiki/技术细节) |
-| 排错 FAQ | [排错 FAQ](https://github.com/wkingnet/immortalwrt-sl3000/wiki/排错-FAQ) |
+| 固件特性、额外加入的软件包 | [固件特性](/wkingnet/immortalwrt-sl3000/wiki/固件特性) · [额外加入的软件包](/wkingnet/immortalwrt-sl3000/wiki/固件特性#额外加入的软件包) |
+| 目录结构 | [目录结构](/wkingnet/immortalwrt-sl3000/wiki/目录结构) |
+| 刷机前提（硬件、eMMC GPT 分区、无线校准） | [刷机前提](/wkingnet/immortalwrt-sl3000/wiki/刷机前提) |
+| 刷机步骤（从原厂固件开始 / U-Boot WebUI / sysupgrade） | [刷机步骤](/wkingnet/immortalwrt-sl3000/wiki/刷机步骤) |
+| 刷后验证 | [刷后验证](/wkingnet/immortalwrt-sl3000/wiki/刷后验证) |
+| 固件升级（小版本 / 跨大版本） | [固件升级](/wkingnet/immortalwrt-sl3000/wiki/固件升级) |
+| GitHub Actions 云编译 | [GitHub Actions 云编译](/wkingnet/immortalwrt-sl3000/wiki/GitHub-Actions-云编译) |
+| 本地构建（Linux / WSL2 / Docker） | [本地构建](/wkingnet/immortalwrt-sl3000/wiki/本地构建) |
+| 定制固件 | [定制固件](/wkingnet/immortalwrt-sl3000/wiki/定制固件) |
+| 技术细节 | [技术细节](/wkingnet/immortalwrt-sl3000/wiki/技术细节) |
+| 排错 FAQ | [排错 FAQ](/wkingnet/immortalwrt-sl3000/wiki/排错-FAQ) |
 
 ## 仓库内容
 
