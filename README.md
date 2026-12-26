@@ -469,32 +469,38 @@ sudo apt-get install -y build-essential clang flex bison g++ gawk \
   gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools \
   rsync swig unzip zlib1g-dev file wget curl qemu-utils upx-ucl libelf-dev
 
-# 2. 克隆 ImmortalWrt 25.12 最新正式版 tag 的源码（自动取上游当前最新 v25.12.x）
+# 2. 克隆本仓库到 ~/sl3000（patch/、diy/、configs/ 都来自它）
 mkdir -p ~/sl3000 && cd ~/sl3000
+git clone https://github.com/wkingnet/immortalwrt-sl3000.git .
+
+# 3. 克隆 ImmortalWrt 25.12 最新正式版 tag 的源码到 ~/sl3000/openwrt（自动取上游当前最新 v25.12.x）
 TAG=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
   | sed -nE 's#.*refs/tags/(v25\.12\.[0-9]+)$#\1#p' | sort -V | tail -n1)
 echo "使用 ImmortalWrt tag: $TAG"
 git clone -b "$TAG" --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
 
-# 3. 应用 SL-3000 设备支持 + 自定义文件
+# 4. 应用 SL-3000 设备支持 + 自定义文件
 cd openwrt
 bash ../patch/apply-sl3000.sh .
 mkdir -p files && cp -r ../diy/files/. files/
 chmod 0755 files/etc/uci-defaults/*
 
-# 4. 更新 feeds，生成配置
+# 5. 更新 feeds，生成配置
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 cp ../configs/sl3000-emmc.config .config
 make defconfig
 
-# 5. 核对关键配置（应都出现）
+# 6. 核对关键配置（应都出现）
 grep -E 'DEVICE_sl_3000-emmc|luci-theme-argon|luci-app-wol|etherwake' .config
 
-# 6. 下载 + 编译（可多轮重试下载）
+# 7. 下载 + 编译（可多轮重试下载）
 make download -j$(nproc) V=s
 make -j$(nproc) V=s
 ```
+
+> 目录约定：本仓库根目录是 `~/sl3000`，ImmortalWrt 源码放在其下的 `openwrt/` 子目录，所以命令里用 `../patch`、`../diy`、`../configs` 回到仓库根目录。
+> 如果仓库放在了别的位置（例如 `~/sl3000/repo`），把命令里的 `../patch` 等改成 `../repo/patch` 即可；没克隆本仓库直接执行第 4 步会报 `../patch/apply-sl3000.sh: No such file or directory`。
 
 产物：
 
@@ -520,7 +526,10 @@ bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-sl_3000-emmc-initramfs
 ```bash
 # 在 WSL 终端里执行（步骤同 Linux，但有几点 WSL 特别注意）
 mkdir -p ~/sl3000 && cd ~/sl3000
-# 把本仓库放到 ~/sl3000 下（可以 git clone 你自己的仓库，或从 Windows 侧 cp 过来）
+# 把本仓库放到 ~/sl3000 下（仓库根目录能看到 patch/ diy/ configs/）：
+#   git clone https://github.com/wkingnet/immortalwrt-sl3000.git .
+# 或从 Windows 侧把整个仓库 cp 到 ~/sl3000
+# 随后按 Linux 第 3~7 步：克隆 openwrt 到 ~/sl3000/openwrt，再 bash ../patch/apply-sl3000.sh .
 
 # 注意 1：不要在 /mnt/c 下编译（9P 文件系统慢且易出权限问题），一定放在 ~/ 等 ext4 路径
 # 注意 2：如果你以 root 身份编译，必须加 FORCE_UNSAFE_CONFIGURE=1（GNU tar 的 configure 会拒绝 root）
@@ -535,7 +544,7 @@ export http_proxy=http://$HOST_IP:1080 https_proxy=http://$HOST_IP:1080
 export all_proxy=socks5h://$HOST_IP:1080
 #   （也可以在 ~/.bashrc 里写 proxy_on() 函数并 source，按需开关）
 
-# 然后同 Linux 步骤 2~6
+# 然后同 Linux 步骤 3~7（克隆 openwrt 到 ~/sl3000/openwrt 起）
 ```
 
 取回 Windows：
