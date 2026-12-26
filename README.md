@@ -527,9 +527,8 @@ bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-sl_3000-emmc-initramfs
 # 在 WSL 终端里执行（步骤同 Linux，但有几点 WSL 特别注意）
 mkdir -p ~/sl3000 && cd ~/sl3000
 # 把本仓库放到 ~/sl3000 下（仓库根目录能看到 patch/ diy/ configs/）：
-#   git clone https://github.com/wkingnet/immortalwrt-sl3000.git .
+git clone https://github.com/wkingnet/immortalwrt-sl3000.git .
 # 或从 Windows 侧把整个仓库 cp 到 ~/sl3000
-# 随后按 Linux 第 3~7 步：克隆 openwrt 到 ~/sl3000/openwrt，再 bash ../patch/apply-sl3000.sh .
 
 # 注意 1：不要在 /mnt/c 下编译（9P 文件系统慢且易出权限问题），一定放在 ~/ 等 ext4 路径
 # 注意 2：如果你以 root 身份编译，必须加 FORCE_UNSAFE_CONFIGURE=1（GNU tar 的 configure 会拒绝 root）
