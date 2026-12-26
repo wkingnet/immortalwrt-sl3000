@@ -73,19 +73,68 @@
 
 ## 刷机前提
 
-> 本固件针对的是**已经刷好 U-Boot 和 eMMC GPT** 的 SL-3000（网上常见的"玩数码的阿三"方案 / bydd GPT）。
-> 如果你的机器还是原厂系统，请先完成 U-Boot 和 GPT 的刷入（见下文），再刷本固件。
+> 本固件仅适用于 **SL-3000 eMMC**（设备标识 `sl,3000-emmc`），且**硬件与分区布局必须与下面表格完全一致**。
+> 原因：无线驱动靠本机 SPI-NOR 的 `Factory` 校准区工作，系统启动/升级靠 eMMC GPT 的分区名和位置工作——
+> 分区对不上，轻则刷完**没有无线**（读不到校准 EEPROM），重则起不来或 sysupgrade 失败。
+>
+> 本节的硬件与分区条件整理自 Kwrt 的 SL-3000 eMMC 说明
+> （[qingmuhy744/Kwrt · devices/sl3000_emmc/README.md](https://github.com/qingmuhy744/Kwrt/blob/25.12/devices/sl3000_emmc/README.md)），
+> 适用于所有基于同一布局的 SL-3000 eMMC 主线固件（包括本仓库）。
+>
+> 本固件针对的是**已经刷好 U-Boot 和 eMMC GPT** 的 SL-3000（"玩数码的阿三"方案 / bydd GPT）。
+> 如果你的机器还是原厂系统，请先完成 U-Boot 和 GPT 的刷入（见第 4 节），再刷本固件。
 
-### 1. 需要的状态
+### 1. 硬件前提（逐项核对）
 
-| 条件 | 说明 | 如何确认 |
+| 项目 | 要求 | 核对方法 |
 | --- | --- | --- |
-| NOR `FIP` 分区已刷 U-Boot | 可进 U-Boot WebUI（`192.168.1.1`） | 按住 RESET 通电 10–15 秒，电脑设 `192.168.1.100` 能打开页面 |
-| eMMC 已刷 GPT | 分区为 `kernel` / `rootfs` / `storage` | 系统内 `cat /proc/partitions`，或看 `/dev/disk/by-partlabel/` |
-| NOR `Factory` 分区完好 | 含本机 WiFi 校准（EEPROM）与 MAC | **绝对不要覆盖/擦除**；`cat /proc/mtd` 能看到 `Factory` |
-| 固件分区表一致 | `platform.sh` 按 `kernel`、`rootfs` 分区名升级 | `cat /proc/cmdline` 中有 `root=PARTLABEL=rootfs` |
+| 设备标识 | `sl,3000-emmc`（DTS `compatible` 首项） | `cat /tmp/sysinfo/board_name`；或 `cat /proc/device-tree/compatible` |
+| 内存 | 1 GiB RAM | `free -m`（约 1000 MB total） |
+| SoC / 交换芯片 | MT7981（B）+ MT7531 | `cat /proc/cpuinfo`；`dmesg \| grep -i mt7531` |
+| SPI-NOR 无线校准区 | 板载 32 MiB SPI-NOR（`spi2`），偏移 **`0x180000`**、长度 **`0x200000`** 的原厂 **`Factory`** 校准区（MT7981 / MT7976C A-die v1，即原厂 `MT7981_iPAiLNA_EEPROM.bin` 所在） | `cat /proc/mtd`：必须有 `Factory` 且 erasesize/size 对应 `00200000`；**绝对不要覆盖/擦除** |
+| U-Boot | NOR `FIP` 分区已刷 U-Boot，可进 WebUI（`192.168.1.1`） | 按住 RESET 通电 10–15 秒，电脑设 `192.168.1.100` 能打开页面 |
+| 其他 | 不要重刷分区表（GPT）；不要动 NOR 的 `BL2` / `FIP` / `Factory` 分区 | — |
 
-### 2. 还没刷 U-Boot / GPT 的话（从原厂开始）
+### 2. eMMC GPT 分区（必须完全一致）
+
+| 设备 | GPT 分区名（PARTLABEL） | 起始扇区 | 扇区数 | 大小 | 起始偏移 |
+| --- | --- | --- | --- | --- | --- |
+| `mmcblk0p1` | `kernel` | `8192` | `65536` | 32 MiB | 4 MiB |
+| `mmcblk0p2` | `rootfs` | `73728` | `4096000` | 2000 MiB | 36 MiB |
+| `mmcblk0p3` | `storage` | `4169728` | 剩余全部 | ~113 GiB | 2036 MiB |
+
+核对命令（在当前系统 SSH 里执行，任一即可）：
+
+```bash
+ls -l /dev/disk/by-partlabel/    # 应有 kernel  rootfs  storage
+cat /proc/partitions             # mmcblk0p1/p2/p3 的块数分别为 65536、4096000、...
+for p in 1 2 3; do
+  echo "p$p start=$(cat /sys/block/mmcblk0/mmcblk0p$p/start) size=$(cat /sys/block/mmcblk0/mmcblk0p$p/size)"
+done
+# 期望：
+#   p1 start=8192    size=65536
+#   p2 start=73728   size=4096000
+#   p3 start=4169728 size=<剩余>
+cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
+```
+
+注意事项：
+
+- **系统升级只定位并更新 `kernel`、`rootfs` 两个分区**；不格式化、不挂载 `storage`，也不改动其中已有的旧数据
+- 本仓库**不提供也不写入** BL2、FIP、GPT、U-Boot；已有 GPT 就**不要重刷分区表**
+- 分区名必须就叫 `kernel` / `rootfs` / `storage`：`platform.sh` 的 `CI_KERNPART="kernel"`、`CI_ROOTPART="rootfs"` 与 `emmc_do_upgrade` 都按 GPT 分区名查找设备
+
+### 3. 为什么分区必须完全一致（和无线驱动的关系）
+
+- **无线校准（EEPROM）**：`mt7915e` 驱动在设备树 `&wifi` 上找 `nvmem-cell` 名为 `eeprom` 的单元。本固件设备树把 SPI-NOR 分区 `Factory`（`0x180000`、`0x200000`）的 `nvmem-layout` 里 `eeprom@0`（偏移 `0x0`、长度 `0x1000` 字节）绑定给它。
+  如果实际 NOR 分区布局不在这个位置/大小（比如被其它固件改过分区表），MTD 里就没有正确的 `Factory` → 驱动读不到本机校准 → 回退去请求默认文件 `mediatek/mt7981_eeprom_mt7976_dbdc.bin`，日志打印 `eeprom load fail`，结果就是**没有无线**。
+- **启动与升级**：内核命令行 `root=PARTLABEL=rootfs rootwait` 要求 GPT 里存在名为 `rootfs` 的分区；`sysupgrade` 的 `emmc_do_upgrade` 按 `kernel`、`rootfs` 分区名写入。
+- **设备匹配**：镜像 `CONTROL` 中 `BOARD=sl_3000-emmc`，须与设备 `/tmp/sysinfo/board_name`（来自 DTS `compatible` = `sl,3000-emmc`）一致才能通过升级校验。
+- 内核配置层面：本固件已启用 `CONFIG_NVMEM=y`、`CONFIG_NVMEM_LAYOUTS=y`（nvmem 读取 `Factory` 所需）。
+  Kwrt 还固定启用了 `CONFIG_MTD_SPI_NOR_SWP_KEEP=y`（保持 NOR 写保护状态不被改动）；本仓库当前构建为内核默认（未启用）——不影响只读读取 `Factory`，如需严格对齐可自行在内核配置中加入。
+- Kwrt 版固件在相同分区要求之外还有自己的一套策略（例如用 eMMC CID 哈希派生有线 MAC、默认 LAN `192.168.21.1`、内置 PassWall/OpenClash/Tailscale 等）；本仓库固件**只沿用它的硬件与分区前提**，默认 LAN 仍是 `192.168.1.1`，有线/无线 MAC 取自 NOR `Factory 0x04`。
+
+### 4. 还没刷 U-Boot / GPT 的话（从原厂开始）
 
 大致流程（社区教程，供参考，风险自负）：
 
@@ -95,13 +144,14 @@
    mtd write /tmp/spinor_fip_by.bin FIP
    ```
 3. **进 U-Boot WebUI**：按住 RESET 通电 10–15 秒进入，电脑设固定 IP `192.168.1.100`，浏览器打开 `http://192.168.1.1`：
-   - 先刷 **eMMC GPT**（`mmcblk0_GPT_bydd.bin`）
+   - 先刷 **eMMC GPT**（`mmcblk0_GPT_bydd.bin`，即上表 `kernel`/`rootfs`/`storage` 三分区布局）
    - 再刷 **固件**（本仓库构建出的 `…sl_3000-emmc-squashfs-sysupgrade.bin`）
 4. 自动重启进入 ImmortalWrt（默认 `192.168.1.1`）。
 
 > ⚠️ **刷机前务必备份**：整片 32MB SPI-NOR（至少备份 `Factory`、`FIP`、`BL2`、`Product`、`Custom`）和 eMMC 关键区域。
 > 刷 U-Boot / GPT 有变砖风险，需 TTL 串口（115200 8N1，出厂已焊针脚）救砖。
 > 本仓库的 `patch/` 不需要你重新制作 U-Boot / GPT 文件，直接用社区现成方案即可。
+> 首次从其他固件（23.05、24.10 或其他第三方固件）切入时，请先按上表核对 eMMC GPT 与 SPI-NOR 布局，正式刷入时**不要保留旧系统配置**。
 
 ---
 
@@ -490,6 +540,7 @@ endef
 - dailook：hanwckf/immortalwrt-mt798x [PR #352](https://github.com/hanwckf/immortalwrt-mt798x/pull/352)（SL-3000 DTS、02_network、caldata）
 - [wuhanhao456/sl3000-openwrt](https://github.com/wuhanhao456/sl3000-openwrt)、shenzt68/Actions-OpenWrt-Nginx PR #12（24.10 主线 DTS / 云编译）
 - [Sonui 的手账：给 SL3000 刷 ImmortalWrt](https://blog.sonui.cn/notes/sl3000-immortalwrt/)
+- [qingmuhy744/Kwrt · devices/sl3000_emmc/README.md](https://github.com/qingmuhy744/Kwrt/blob/25.12/devices/sl3000_emmc/README.md)：SL-3000 eMMC 的硬件与 eMMC GPT / SPI-NOR 分区前提（本文"刷机前提"一节据此整理）
 - OpenWrt / ImmortalWrt / mt76 上游项目
 
 ## 免责声明
