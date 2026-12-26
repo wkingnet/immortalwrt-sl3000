@@ -184,8 +184,7 @@ cat /proc/cmdline                 # 应包含 root=PARTLABEL=rootfs rootwait
 产物文件名：`immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
 
 > GitHub Actions 构建在「收集固件」时会自动把 ImmortalWrt 版本号插入文件名前缀：
-> workflow 基于上游 25.xx 版本线**最新的正式 tag** 构建（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2` 只用来确定跟踪的版本线，不是锁定构建版本），当前产物即为
-> `immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`；上游发布 `v25.12.3` 后自动变成 `immortalwrt-25.12.3-…`。
+> workflow 基于上游 25.xx 版本线**最新的正式 tag** 构建（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2` 只用来确定跟踪的版本线，不是锁定构建版本）。
 > 下面命令里的文件名只是示例，请以实际下载到的为准。
 
 ### 方式 0：从原厂固件开始（首次刷机：先刷 U-Boot + eMMC GPT）
@@ -224,11 +223,11 @@ sha256sum nl_wr8103-sysbackup-ssh.bin spinor_fip_by.bin mmcblk0_GPT_bydd.bin
    scp 原厂固件刷机/spinor_fip_by.bin root@<原厂IP>:/tmp/
    ssh root@<原厂IP>
    mtd write /tmp/spinor_fip_by.bin FIP      # 分区名必须是大写 FIP，写错小写会变砖
-   md5sum /dev/mtdX                          # X = /proc/mtd 里 FIP 的编号，核对与电脑上文件一致
+   md5sum /dev/mtd3                          # 核对写入后的MD5值。和【3629c20ee8b16530bcd4b8502101bb55】比较
    ```
    只写 `FIP`，**不要动** `BL2`、`Factory`、`Product`、`Custom`。
 4. **进入 U-Boot WebUI**：路由器断电，网线插 **LAN 口**；电脑网卡设固定 IP `192.168.1.100` / 掩码 `255.255.255.0`；**按住 RESET 键不放、通电，保持约 10–15 秒后松开**；浏览器打开 `http://192.168.1.1`。
-5. **刷 eMMC GPT**：在 U-Boot WebUI 里选择 `原厂固件刷机/mmcblk0_GPT_bydd.bin` 写入分区表，按页面提示等待完成。刷完后分区布局为：`kernel` 起始 `8192` / `65536` 扇区，`rootfs` 起始 `73728` / `4096000` 扇区，`storage` 起始 `4169728` / `238018527` 扇区（~113.5 GiB）。
+5. **刷 eMMC GPT**：在 U-Boot WebUI 里“GPT UPDATE”页，选择 `原厂固件刷机/mmcblk0_GPT_bydd.bin` 写入分区表，按页面提示等待完成。刷完后分区布局为：`kernel` 起始 `8192` / `65536` 扇区，`rootfs` 起始 `73728` / `4096000` 扇区，`storage` 起始 `4169728` / `238018527` 扇区（~113.5 GiB）。
 6. **刷本仓库固件**：GPT 刷好后重新按第 4 步进入 U-Boot WebUI，上传 `immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin` 开始刷机。
 7. **进入系统**：等待约 1–2 分钟自动重启；把电脑网卡改回自动获取 IP，浏览器打开 `http://192.168.1.1` 进入 LuCI 设置密码，再按「[刷后验证](#刷后验证)」核对无线、分区和 IPv6 后缀。
 
