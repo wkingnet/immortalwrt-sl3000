@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'ImmortalWrt 源码 tag（留空 = 自动取上游 25.12 版本线最新正式 tag，如 v25.12.2）'
+        description: 'ImmortalWrt 源码 tag（留空 = 自动取上游任意版本线最新正式 tag，如 v25.12.2 / v26.1.0）'
         required: false
         default: ''
         type: string
@@ -12,7 +12,7 @@ on:
     branches: [main]
     paths-ignore:
       - 'README.md'
-  # 每天 UTC 02:00（北京时间 10:00）检查上游是否发布了 25.12 版本线的新正式 tag，
+  # 每天 UTC 02:00（北京时间 10:00）检查上游是否发布了新的正式 tag（任意 vX.Y.Z，如 25.12.x / 26.x.y），
   # 有且尚未发布过本仓库 Release 时自动构建
   schedule:
     - cron: '0 2 * * *'
@@ -27,10 +27,8 @@ concurrency:
 env:
   TZ: Asia/Shanghai
   REPO_SLUG: sl3000-immortalwrt-25.12
-  # 版本线基准 tag：只用于确定自动跟踪的版本线前缀（v25.12 → 匹配 v25.12.x 最新正式 tag），
-  # 不是把构建固定在某个具体版本上，实际构建总是取上游该版本线的最新正式 tag。
-  # 平时不用改：上游发布新的 v25.12.x 正式版后，定时任务会自动检测并构建。
-  # 跨大版本（如 26.x）时改成新版本线的任一正式 tag，例如 v26.1.0
+  # 兜底/默认 tag：正常构建总是取上游任意版本线最新的 vX.Y.Z 正式 tag（如 v25.12.6 / v26.1.0），
+  # 只有查询上游失败时才回退到这个值。想手动固定某个版本时，可改这里（或 Run workflow 时填 ref）。
   IMMORTALWRT_REF: v25.12.2
 
 jobs:
@@ -49,15 +47,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # 自动检测范围：IMMORTALWRT_REF 为 vX.Y.Z 时，跟踪同版本线的 vX.Y.* 正式 tag（不含 rc）
-          prefix=$(printf '%s' "$IMMORTALWRT_REF" | sed -nE 's/^(v[0-9]+\.[0-9]+)\.[0-9]+$/\1/p')
-          latest_tag=""
-          if [ -n "$prefix" ]; then
-            latest_tag=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
-              | sed -nE "s#.*refs/tags/(${prefix//./\\.}\.[0-9]+)\$#\1#p" | sort -V | tail -n1)
-          fi
+          # 自动检测：上游所有 vX.Y.Z 正式 tag 里版本号最大的一个（不限版本线，如 25.12.x、26.x.y；不含 rc/beta）
+          latest_tag=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
+            | sed -nE 's#.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n1 || true)
           latest_tag=${latest_tag:-$IMMORTALWRT_REF}
-          echo "跟踪版本线: ${prefix:-$IMMORTALWRT_REF} | 上游最新正式 tag: $latest_tag | 版本线基准: $IMMORTALWRT_REF"
+          echo "上游最新正式 tag: $latest_tag（兜底值: $IMMORTALWRT_REF）"
 
           if [ -n "$INPUT_REF" ]; then
             ref="$INPUT_REF"; should_build=true; reason="手动指定 ref"
@@ -70,7 +64,7 @@ jobs:
               ref="$latest_tag"; should_build=true; reason="发现未发布过的新正式版 ${ver}"
             fi
           else
-            # push / 手动 Run workflow：总是构建上游最新正式 tag（同为 25.12 线，可复现）
+            # push / 手动 Run workflow：总是构建上游最新正式 tag（任意版本线最新的 vX.Y.Z）
             ref="$latest_tag"; should_build=true; reason="push / 手动触发"
           fi
           echo "事件: $EVENT_NAME | 使用 tag: $ref | 是否构建: $should_build（$reason）"

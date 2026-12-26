@@ -1,6 +1,6 @@
 # SL-3000 · ImmortalWrt 25.12 固件构建仓库
 
-为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt 25.12** 固件：基于上游 **25.12 版本线最新正式版 tag**（当前为 `v25.12.2`，内核 6.12），每天定时检查，上游发布新正式 tag 就自动构建。
+为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt 25.12** 固件：基于上游**最新正式版 tag**（任意版本线，当前为 `v25.12.2`，内核 6.12），每天定时检查，上游发布新正式 tag（包括新的 26.x 大版本）就自动构建。
 
 支持两种构建方式：**GitHub Actions 云编译**（推荐，零环境依赖）和 **本地构建**（Linux / WSL2 / Docker）。
 
@@ -31,7 +31,7 @@
 | 项目 | 说明 |
 | --- | --- |
 | 目标设备 | `sl_3000-emmc`（SL-3000 eMMC，U-Boot + GPT 布局） |
-| 系统 | ImmortalWrt 25.12 最新正式版（当前 `25.12.2`，内核 6.12；自动跟踪上游 25.12 版本线的新正式 tag 并构建） |
+| 系统 | ImmortalWrt 最新正式版（当前 `25.12.2`，内核 6.12；自动跟踪上游任意版本线最新的正式 tag 并构建，含 26.x 大版本） |
 | 存储布局 | eMMC GPT（`原厂固件刷机/mmcblk0_GPT_bydd.bin`）：`kernel` 32 MiB @扇区 8192、`rootfs` 2000 MiB @扇区 73728、`storage` @扇区 4169728（~113.5 GiB），见[刷机前提 第 2 节](#2-emmc-gpt-分区固件按分区名-kernel--rootfs-定位) |
 | 无线驱动 | `kmod-mt7915e` + `kmod-mt7981-firmware` + `mt7981-wo-firmware`（MT7981B + MT7976CN，2.4G/5G） |
 | 无线校准（EEPROM） | 读取**本机 SPI-NOR 的 Factory 分区**（`0x180000` 起 `0x1000` 字节，`nvmem` cell `eeprom_factory_0`），**镜像里不含任何人的校准文件** |
@@ -184,7 +184,7 @@ cat /proc/cmdline                 # 应包含 root=PARTLABEL=rootfs rootwait
 产物文件名：`immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
 
 > GitHub Actions 构建在「收集固件」时会自动把 ImmortalWrt 版本号插入文件名前缀：
-> workflow 基于上游 25.xx 版本线**最新的正式 tag** 构建（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2` 只用来确定跟踪的版本线，不是锁定构建版本）。
+> workflow 基于上游**最新的正式 tag**（任意版本线）构建（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2` 只在查询上游失败时作兜底，也可用来手动固定版本）。
 > 下面命令里的文件名只是示例，请以实际下载到的为准。
 
 ### 方式 0：从原厂固件开始（首次刷机：先刷 U-Boot + eMMC GPT）
@@ -303,18 +303,20 @@ LuCI 里对应位置：
 
 | 场景 | 构建侧改动 | 路由器侧刷法 | 是否保留配置 |
 | --- | --- | --- | --- |
-| 同一 25.12 版本线内（新正式 tag 如 `v25.12.2 → v25.12.3`，或加包） | **自动**：每天定时检查上游新正式 tag，发布后自动构建（也可手动 Run workflow） | `sysupgrade`（常规方式） | **保留**（推荐） |
-| 跨大版本（25.x → 26.x） | 把 `IMMORTALWRT_REF` 改成新版本线的 tag（确定新版本线）、核对补丁锚点与包名 | U-Boot WebUI 刷，或 `sysupgrade -n` | **不保留** |
+| 同一版本线内（新正式 tag 如 `v25.12.2 → v25.12.3`，或加包） | **自动**：每天定时检查上游任意版本线最新正式 tag，发布后自动构建（也可手动 Run workflow） | `sysupgrade`（常规方式） | **保留**（推荐） |
+| 跨大版本（25.x → 26.x） | **自动**：上游发布 `v26.x.y` 正式 tag 后定时任务会自动用新版本构建（前提：补丁锚点/包名仍适配 26.x，见[大版本升级](#2-大版本升级25x--26x)）；不适配时需先更新 `patch/` | U-Boot WebUI 刷，或 `sysupgrade -n` | **不保留** |
 
-### 1. 小版本升级（同 25.x 版本线内）
+### 1. 小版本升级（同版本线内）
 
 #### 1.1 得到新固件
 
-workflow 始终基于上游 25.12 版本线的**最新正式 tag**（同一个 tag 的构建结果可复现），并每天 **UTC 02:00（北京时间 10:00）** 定时检查上游 `immortalwrt/immortalwrt` 是否发布了新的正式 tag（`v25.12.x`，不含 `rc`）：
+workflow 始终基于上游**最新正式 tag**（任意版本线中版本号最大的 `vX.Y.Z`，同一个 tag 的构建结果可复现），并每天 **UTC 02:00（北京时间 10:00）** 定时检查上游 `immortalwrt/immortalwrt` 是否发布了新的正式 tag（不含 `rc`/`beta`）：
 
 - 有新 tag 且本仓库还没发布过对应 Release → **自动**用新 tag 构建并发布 Release
 - 上游最新 tag 已经构建发布过 → 跳过，不会重复构建
 - 想立刻构建，不必等定时任务：**Actions → Run workflow**（可选填 `ref` 指定 tag，留空即用上游最新正式 tag）
+
+> 注意：`sort -V` 下新大版本（如 `v26.1.0`）会排在旧线（`v25.12.x`）之后被自动选中。如果新大版本需要调整补丁或包名，自动构建可能失败（不会发布 Release，第二天继续重试），处理见[大版本升级](#2-大版本升级25x--26x)。
 
 新版本发布后的流程：
 
@@ -322,8 +324,9 @@ workflow 始终基于上游 25.12 版本线的**最新正式 tag**（同一个 t
 2. 在 **Releases**（`v25.12.3-日期-时间`）或 Actions 的 **Artifacts** 下载 `immortalwrt-25.12.3-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
 3. 按下面 1.2 的步骤在路由器上升级（保留配置）
 
-> 补充：push 任意非 README 改动（如改包、改配置）时，也会用上游当时最新的 25.12 正式 tag 构建。
-> 若临时想跟踪分支最新提交：把 `IMMORTALWRT_REF` 改成 `openwrt-25.12`（此时不再自动检测 tag，版本号显示 `25.12-SNAPSHOT`），不推荐日常使用。
+> 补充：push 任意非 README 改动（如改包、改配置）时，也会用上游当时最新的正式 tag 构建。
+> 若临时想固定某个版本：改 `IMMORTALWRT_REF`（查询上游失败时的兜底）或在 Run workflow 时填 `ref`；
+> 若想跟踪分支最新提交（版本号显示 `25.12-SNAPSHOT`），把 `IMMORTALWRT_REF` 改成 `openwrt-25.12` 并让上游 tag 查询失败即可，不推荐日常使用。
 
 其他：
 - 下载后校验：`sha256sum -c sha256sums`
@@ -359,20 +362,16 @@ sysupgrade /tmp/immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysup
 
 #### 2.1 仓库适配新分支
 
-ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支列表为准；可用 `git ls-remote --heads https://github.com/immortalwrt/immortalwrt | grep openwrt-26` 查看）。需要检查：
+ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支列表为准；可用 `git ls-remote --heads https://github.com/immortalwrt/immortalwrt | grep openwrt-26` 查看）。workflow 的定时检测**已经自动追任意版本线的最新正式 tag**（`vX.Y.Z`，包括 `26.x.y`），不需要改 workflow 去“切版本线”；需要做的是确认补丁与包能适配新大版本：
 
-1. **改 workflow 跟踪的版本线**：`.github/workflows/build.yml` 里
-   ```yaml
-   IMMORTALWRT_REF: v25.12.2
-   ```
-   把 `v25.12.2` 改成新版本线的任一正式 tag（如 `v26.1.0` 或当时最新的 `v26.x.y`）。这一行决定自动检测的版本线前缀（`v26.1.*`），实际构建仍取该版本线最新正式 tag；若新大版本尚无 tag，可暂时写分支名 `openwrt-26.xx`（此时不自动检测 tag，直接按分支构建）。README 中的版本号同步更新。
-2. **核对补丁锚点**：`patch/apply-sl3000.sh` 改的 3 个文件（`filogic.mk`、`02_network`、`platform.sh`）每个大版本都可能重构（24.10→25.12 时 `platform.sh` 的 eMMC 分组就变过）。构建时看日志：
+1. **核对补丁锚点**：`patch/apply-sl3000.sh` 改的 3 个文件（`filogic.mk`、`02_network`、`platform.sh`）每个大版本都可能重构（24.10→25.12 时 `platform.sh` 的 eMMC 分组就变过）。大版本正式 tag 出现后定时任务会自动尝试构建，失败时看日志：
    - 脚本打印 `[WARN] ... 请手工添加` → 锚点失效，需对照新分支对应函数调整脚本；
    - workflow「生成 .config」一步有断言（设备、`luci-theme-argon`、`luci-app-wol`、`etherwake` 必须为 y），不满足会直接失败，不会带病往下编；
    - 验证锚点的办法：apply 脚本末尾会 `grep -n 'sl_3000\|sl,3000'` 打印 3 个文件里的命中行，再 `grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_sl_3000-emmc=y' .config`。
-3. **核对软件包名**：新分支里包名/依赖可能变化，`./scripts/feeds update -a && ./scripts/feeds install -a` 之后用 `./scripts/feeds search <名字>` 确认，再改 `configs/sl3000-emmc.config`。
-4. **核对内核/DTS 写法**：新版内核（如 6.12 → 6.18+）的 `mt7981b.dtsi`、`&wifi` nvmem、`&mdio_bus`/`mt7531`、SPI-NOR 分区写法可能调整；MT7981 的驱动归属（目前是 `kmod-mt7915e`）也可能变化。做法：参照新分支自带的同类机型（如 `mt7981b-huasifei-wh3000-emmc.dts`）对比修改 `patch/dts/mt7981b-sl-3000-emmc.dts` 和 `DEVICE_PACKAGES`。
-5. 改完 push / 手动 Run workflow 构建；若 apply 脚本报 WARN 或编译报 DTS/依赖错误，按日志修正后再试。
+2. **核对软件包名**：新分支里包名/依赖可能变化，`./scripts/feeds update -a && ./scripts/feeds install -a` 之后用 `./scripts/feeds search <名字>` 确认，再改 `configs/sl3000-emmc.config`。
+3. **核对内核/DTS 写法**：新版内核（如 6.12 → 6.18+）的 `mt7981b.dtsi`、`&wifi` nvmem、`&mdio_bus`/`mt7531`、SPI-NOR 分区写法可能调整；MT7981 的驱动归属（目前是 `kmod-mt7915e`）也可能变化。做法：参照新分支自带的同类机型（如 `mt7981b-huasifei-wh3000-emmc.dts`）对比修改 `patch/dts/mt7981b-sl-3000-emmc.dts` 和 `DEVICE_PACKAGES`。
+4. 改完 push（此时会自动用上游最新正式 tag 重编）/ 手动 Run workflow；若 apply 脚本报 WARN 或编译报 DTS/依赖错误，按日志修正后再试。
+5. 只想验证某个具体版本，可用 Run workflow 填 `ref`（如 `v26.1.0`）或临时改 `IMMORTALWRT_REF`；若新大版本尚无正式 tag，暂时把 `IMMORTALWRT_REF` 写成分支名（如 `openwrt-26.xx`，仅作兜底，不推荐长期使用）。
 
 #### 2.2 路由器上升级（不保留配置）
 
@@ -407,7 +406,7 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
 
 1. 仓库保持 **Public**（公开仓库 runner 是 4 vCPU / 16 GB 内存；私有仓库只有 2 vCPU，会慢很多，且接近 6 小时的 job 上限）
 2. 触发构建（任一种）：
-   - **定时**：每天 UTC 02:00（北京时间 10:00）自动检查上游 25.12 版本线的新正式 tag，发现未发布过的就自动构建
+   - **定时**：每天 UTC 02:00（北京时间 10:00）自动检查上游任意版本线（`vX.Y.Z`，如 25.12.x、26.x.y）的新正式 tag，发现未发布过的就自动构建
    - **push** 到 `main` 分支自动触发（只改 `README.md` 不触发）
    - 仓库 **Actions** 页 → `Build SL-3000 ImmortalWrt 25.12` → **Run workflow**（可选填 `ref` 指定 tag，留空 = 上游最新正式 tag）
 3. 等待约 **1–2 小时**（首次需下载全部源码包）
@@ -422,11 +421,11 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
 
 | # | 步骤 | 说明 |
 | --- | --- | --- |
-| 0 | 解析源码 tag（`resolve` job） | 查上游 `v25.12.*` 最新正式 tag（`git ls-remote` + `sort -V`）并决定是否构建：定时触发时若已有对应 Release 则跳过；push / 手动触发总是构建；手动输入 `ref` 优先 |
+| 0 | 解析源码 tag（`resolve` job） | 查上游所有 `vX.Y.Z` 正式 tag 中版本号最大的一个（`git ls-remote` + `sort -V`，不限版本线，不含 rc/beta）并决定是否构建：定时触发时若已有对应 Release 则跳过；push / 手动触发总是构建；手动输入 `ref` 优先；查询失败时回退到 `env.IMMORTALWRT_REF` |
 | 1 | 检出本仓库 | `actions/checkout@v4` |
 | 2 | 释放磁盘空间 | 删除 dotnet/android/ghc/CodeQL 等，给编译腾出磁盘 |
 | 3 | 安装编译依赖 | apt 安装 build-essential、flex、bison、swig 等 |
-| 4 | 克隆源码 | `immortalwrt/immortalwrt` 的解析结果 tag（上游最新正式 tag，`--depth 1`；`env.IMMORTALWRT_REF` 只用于确定版本线，`v25.12.2` → 跟踪 `v25.12.*`） |
+| 4 | 克隆源码 | `immortalwrt/immortalwrt` 的解析结果 tag（上游最新正式 tag，可以是任意版本线，`--depth 1`；`env.IMMORTALWRT_REF` 仅作查询失败兜底/手动固定版本） |
 | 5 | 应用 SL-3000 设备支持 | 跑 `patch/apply-sl3000.sh`；把 `diy/files` 并进 `files/` 并 `chmod 0755` uci-defaults |
 | 6 | 更新 feeds | `./scripts/feeds update -a && ./scripts/feeds install -a` |
 | 7 | 生成 `.config` | 拷 `configs/sl3000-emmc.config` → `make defconfig`，并校验设备和软件包已选中（不满足直接失败） |
