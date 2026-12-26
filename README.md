@@ -489,6 +489,11 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
 
 ### Linux
 
+>目录约定：本仓库根目录是 `~/sl3000`，ImmortalWrt 源码放在其下的 `openwrt/` 子目录，所以命令里用 `../patch`、`../diy`、`../configs` 回到仓库根目录。
+> 如果仓库放在了别的位置（例如 `~/sl3000/repo`），把命令里的 `../patch` 等改成 `../repo/patch` 即可；没克隆本仓库直接执行第 4 步会报 `../patch/apply-sl3000.sh: No such file or directory`。
+
+> 第 3 步会取上游**所有 `vX.Y.Z` 正式版 tag 中最新的一个**（例如 `v26.1.0` 比 `v25.12.6` 新）。如果自动取到的是新的大版本（如 26.x），`patch/apply-sl3000.sh` 的补丁锚点可能失效（脚本会打印 `[WARN]`），需先按「[固件升级 → 大版本升级](#2-大版本升级25x--26x)」核对；想固定某条版本线则手动指定 `git clone -b v25.12.6 …`。
+
 ```bash
 # 1. 安装编译依赖
 sudo apt-get update
@@ -527,11 +532,6 @@ grep -E 'DEVICE_sl_3000-emmc|luci-theme-argon|luci-app-wol|etherwake' .config
 make download -j$(nproc) V=s
 make -j$(nproc) V=s
 ```
-
-> 目录约定：本仓库根目录是 `~/sl3000`，ImmortalWrt 源码放在其下的 `openwrt/` 子目录，所以命令里用 `../patch`、`../diy`、`../configs` 回到仓库根目录。
-> 如果仓库放在了别的位置（例如 `~/sl3000/repo`），把命令里的 `../patch` 等改成 `../repo/patch` 即可；没克隆本仓库直接执行第 4 步会报 `../patch/apply-sl3000.sh: No such file or directory`。
->
-> 第 3 步会取上游**所有 `vX.Y.Z` 正式版 tag 中最新的一个**（例如 `v26.1.0` 比 `v25.12.6` 新）。如果自动取到的是新的大版本（如 26.x），`patch/apply-sl3000.sh` 的补丁锚点可能失效（脚本会打印 `[WARN]`），需先按「[固件升级 → 大版本升级](#2-大版本升级25x--26x)」核对；想固定某条版本线则手动指定 `git clone -b v25.12.6 …`。
 
 产物：
 
