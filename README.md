@@ -1,6 +1,6 @@
 # SL-3000 · ImmortalWrt 25.12 固件构建仓库
 
-为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt 25.12**（`openwrt-25.12` 分支，内核 6.12）固件。
+为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt 25.12.2**（锁定正式版 tag `v25.12.2`，内核 6.12）固件。
 
 支持两种构建方式：**GitHub Actions 云编译**（推荐，零环境依赖）和 **本地构建**（Linux / WSL2 / Docker）。
 
@@ -31,7 +31,7 @@
 | 项目 | 说明 |
 | --- | --- |
 | 目标设备 | `sl_3000-emmc`（SL-3000 eMMC，U-Boot + GPT 布局） |
-| 系统 | ImmortalWrt 25.12（`openwrt-25.12`，内核 6.12） |
+| 系统 | ImmortalWrt 25.12.2（workflow 锁定正式版 tag `v25.12.2`，内核 6.12；可改 `env.IMMORTALWRT_REF` 切换版本） |
 | 存储布局 | eMMC GPT：`kernel` 32M @4M、`rootfs` 2G @36M、`storage` @2036M 起（大小不限；bydd GPT 为剩余全部 ~113G） |
 | 无线驱动 | `kmod-mt7915e` + `kmod-mt7981-firmware` + `mt7981-wo-firmware`（MT7981B + MT7976CN，2.4G/5G） |
 | 无线校准（EEPROM） | 读取**本机 SPI-NOR 的 Factory 分区**（`0x180000` 起 `0x1000` 字节，`nvmem` cell `eeprom_factory_0`），**镜像里不含任何人的校准文件** |
@@ -167,9 +167,9 @@ cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
 产物文件名：`immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
 
 > GitHub Actions 构建在「收集固件」时会自动把 ImmortalWrt 版本号插入文件名前缀：
-> 当前 `openwrt-25.12` 分支的快照版本是 `25.12-SNAPSHOT`，产物即为
-> `immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`；
-> 以后官方正式发版时会变成具体版本号（如 `immortalwrt-25.12.2-…`）。
+> workflow 默认锁定正式版 tag **`v25.12.2`**（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF`），产物即为
+> `immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`。
+> 若把 `IMMORTALWRT_REF` 改成 `openwrt-25.12` 跟踪分支最新提交，版本号会显示为 `25.12-SNAPSHOT`。
 > 下面命令里的文件名只是示例，请以实际下载到的为准。
 
 ### 方式 A：U-Boot WebUI（推荐，跨版本切换最稳）
@@ -193,9 +193,9 @@ grep -q 'sl,3000' /lib/upgrade/platform.sh && echo OK || echo "请用 U-Boot Web
 输出 `OK` 时：
 
 ```bash
-scp immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
+scp immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
 ssh root@192.168.1.1
-sysupgrade -n /tmp/immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+sysupgrade -n /tmp/immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
 ```
 
 - `-n` = 不保留配置（跨版本推荐；同版本小升级可去掉 `-n` 保留配置）
@@ -235,19 +235,25 @@ LuCI 里对应位置：
 
 | 场景 | 构建侧改动 | 路由器侧刷法 | 是否保留配置 |
 | --- | --- | --- | --- |
-| 同一 `openwrt-25.12` 分支内（内核小版本/安全更新/加包） | 重新跑 Actions 即可 | `sysupgrade`（常规方式） | **保留**（推荐） |
-| 跨大版本（25.x → 26.x） | 改 workflow 分支、核对补丁锚点与包名 | U-Boot WebUI 刷，或 `sysupgrade -n` | **不保留** |
+| 同一 25.12 版本线内（新正式 tag 如 `v25.12.2 → v25.12.3`，或加包） | 改 workflow 里 `IMMORTALWRT_REF` 为新 tag，重新跑 Actions | `sysupgrade`（常规方式） | **保留**（推荐） |
+| 跨大版本（25.x → 26.x） | 改 `IMMORTALWRT_REF` 为新分支/tag、核对补丁锚点与包名 | U-Boot WebUI 刷，或 `sysupgrade -n` | **不保留** |
 
-### 1. 小版本升级（同 25.x 分支内）
+### 1. 小版本升级（同 25.x 版本线内）
 
 #### 1.1 得到新固件
 
-workflow 每次运行都是重新 `git clone -b openwrt-25.12` + `./scripts/feeds update -a`，所以**重新跑一遍就能拿到上游最新提交和最新软件包版本**：
+workflow 锁定了 tag，构建结果**可复现**：当前 `env.IMMORTALWRT_REF: v25.12.2`，不主动改它时重跑 Actions 得到的仍是同一个 `25.12.2`。要升级到更新的正式版：
 
-- 仓库 **Actions** → `Build SL-3000 ImmortalWrt 25.12` → **Run workflow**（或 push 任意非 README 改动触发）
-- 约 1–2 小时完成后，在 **Releases**（`v25.12-日期-时间`）或 Actions 的 **Artifacts** 下载新的 `immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
+1. 查看 ImmortalWrt 新 tag：`git ls-remote --tags https://github.com/immortalwrt/immortalwrt | grep 'v25\.12'`
+2. 改 `.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF`（如 `v25.12.3`），push（只改了这一处也会触发构建）
+3. 仓库 **Actions** → `Build SL-3000 ImmortalWrt 25.12` 查看进度，也可手动 **Run workflow**
+4. 约 1–2 小时完成后，在 **Releases**（`v25.12.3-日期-时间`）或 Actions 的 **Artifacts** 下载新的 `immortalwrt-25.12.3-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
+
+> 想临时跟踪分支最新提交（不推荐用于日常使用）：把 `IMMORTALWRT_REF` 改成 `openwrt-25.12`，版本号会变成 `25.12-SNAPSHOT`；每次运行都取该分支当时最新提交 + `./scripts/feeds update -a` 最新软件包。
+
+其他：
 - 下载后校验：`sha256sum -c sha256sums`
-- 如果这次升级要增删软件包/默认配置：改 `configs/sl3000-emmc.config` 或 `diy/files/` 后 push，再构建
+- 如果这次升级要增删软件包/默认配置：改 `configs/sl3000-emmc.config` 或 `diy/files/` 后 push，再构建（tag 不变时无需改 `IMMORTALWRT_REF`）
 
 #### 1.2 路由器上升级（保留配置）
 
@@ -258,9 +264,9 @@ workflow 每次运行都是重新 `git clone -b openwrt-25.12` + `./scripts/feed
 **方式 2：SSH**
 
 ```bash
-scp immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
+scp immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
 ssh root@192.168.1.1
-sysupgrade /tmp/immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+sysupgrade /tmp/immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
 ```
 
 刷写期间 SSH 会断开，等设备自动重启（1–2 分钟）后重新连接即可。
@@ -281,11 +287,11 @@ sysupgrade /tmp/immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashf
 
 ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支列表为准；可用 `git ls-remote --heads https://github.com/immortalwrt/immortalwrt | grep openwrt-26` 查看）。需要检查：
 
-1. **改 workflow 的源码分支**：`.github/workflows/build.yml` 里
+1. **改 workflow 的源码 tag**：`.github/workflows/build.yml` 里
    ```yaml
-   git clone -b openwrt-25.12 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+   IMMORTALWRT_REF: v25.12.2
    ```
-   把 `openwrt-25.12` 改成新分支名；README 中的版本号同步更新。
+   改成新版本线的正式 tag（如 `v26.1.0`；若新大版本尚无 tag，可暂时写分支名 `openwrt-26.xx`）；README 中的版本号同步更新。
 2. **核对补丁锚点**：`patch/apply-sl3000.sh` 改的 3 个文件（`filogic.mk`、`02_network`、`platform.sh`）每个大版本都可能重构（24.10→25.12 时 `platform.sh` 的 eMMC 分组就变过）。构建时看日志：
    - 脚本打印 `[WARN] ... 请手工添加` → 锚点失效，需对照新分支对应函数调整脚本；
    - workflow「生成 .config」一步有断言（设备、`luci-theme-argon`、`luci-app-wol`、`etherwake` 必须为 y），不满足会直接失败，不会带病往下编；
@@ -317,7 +323,7 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
 - 升级全程只写 eMMC 的 `kernel`、`rootfs` 分区；**不动** GPT 分区表、U-Boot、NOR `BL2`/`FIP`/`Factory`、eMMC `storage`。
 - 任何时候都先备份配置 + 留一份旧固件。
 - 跨大版本/跨来源切换：**不保留配置**（`-n` 或 U-Boot WebUI）。
-- 同分支小升级：保留配置即可；有异常再 `-n` 重刷。
+- 同版本线小升级（`v25.12.x → v25.12.y`）：保留配置即可；有异常再 `-n` 重刷。
 
 ---
 
@@ -331,8 +337,8 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
    - 仓库 **Actions** 页 → `Build SL-3000 ImmortalWrt 25.12` → **Run workflow**
 3. 等待约 **1–2 小时**（首次需下载全部源码包）
 4. 获取固件，二选一：
-   - Actions 运行页底部 **Artifacts** → 下载 `sl3000-immortalwrt-25.12`（保留 90 天）
-   - 仓库 **Releases** 页 → 自动发布的 `v25.12-日期-时间`（含 `*sysupgrade.bin` 与 `sha256sums.txt`）
+   - Actions 运行页底部 **Artifacts** → 下载 `sl3000-immortalwrt-25.12.2`（版本号随 `IMMORTALWRT_REF` 变化，保留 90 天）
+   - 仓库 **Releases** 页 → 自动发布的 `v25.12.2-日期-时间`（含 `*sysupgrade.bin` 与 `sha256sums.txt`）
 
 > 如果「发布 Release」步骤报权限错误：仓库 **Settings → Actions → General → Workflow permissions** 选
 > **Read and write permissions**（workflow 里已声明 `permissions: contents: write`）。不需要 Release 可删掉 workflow 最后一步。
@@ -344,16 +350,16 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
 | 1 | 检出本仓库 | `actions/checkout@v4` |
 | 2 | 释放磁盘空间 | 删除 dotnet/android/ghc/CodeQL 等，给编译腾出磁盘 |
 | 3 | 安装编译依赖 | apt 安装 build-essential、flex、bison、swig 等 |
-| 4 | 克隆源码 | `immortalwrt/immortalwrt` 的 `openwrt-25.12` 分支（`--depth 1`） |
+| 4 | 克隆源码 | `immortalwrt/immortalwrt` 的 `env.IMMORTALWRT_REF` 指定版本（默认锁定正式 tag `v25.12.2`，`--depth 1`；想跟分支可改为 `openwrt-25.12`） |
 | 5 | 应用 SL-3000 设备支持 | 跑 `patch/apply-sl3000.sh`；把 `diy/files` 并进 `files/` 并 `chmod 0755` uci-defaults |
 | 6 | 更新 feeds | `./scripts/feeds update -a && ./scripts/feeds install -a` |
 | 7 | 生成 `.config` | 拷 `configs/sl3000-emmc.config` → `make defconfig`，并校验设备和软件包已选中（不满足直接失败） |
-| 8 | 缓存 `dl/` | `actions/cache@v4`，重复构建不必重新下载数百 MB 源码包 |
+| 8 | 缓存 `dl/` | `actions/cache@v4`，缓存键含 `IMMORTALWRT_REF`，换 tag 会自动重新下载，同 tag 复用缓存 |
 | 9 | 下载源码包 | `make download`，失败自动降级单线程重试最多 3 轮 |
 | 10 | 编译固件 | `make -j$(nproc) V=s`，失败降级 `-j1` 续编 |
-| 11 | 收集固件 | 取 `*sl_3000-emmc*squashfs-sysupgrade.bin` 与 `*initramfs-kernel.bin`，在文件名中插入 ImmortalWrt 版本号（`immortalwrt-<版本号>-mediatek-filogic-…`，如 `immortalwrt-25.12-SNAPSHOT-…`），生成 `sha256sums.txt` 到 `out/` |
-| 12 | 上传 Artifact | `actions/upload-artifact@v4`，名字 `sl3000-immortalwrt-25.12` |
-| 13 | 发布 Release | `gh release create v25.12-<日期时间> … --latest` |
+| 11 | 收集固件 | 从源码 `include/version.mk` 读取版本号（tag 构建即该正式版号），取 `*sl_3000-emmc*squashfs-sysupgrade.bin` 与 `*initramfs-kernel.bin`，在文件名中插入版本号（如 `immortalwrt-25.12.2-mediatek-filogic-…`），生成 `sha256sums.txt` 到 `out/` |
+| 12 | 上传 Artifact | `actions/upload-artifact@v4`，名字 `sl3000-immortalwrt-<版本号>`（当前 `sl3000-immortalwrt-25.12.2`） |
+| 13 | 发布 Release | `gh release create v<版本号>-<日期时间> … --latest`（当前 `v25.12.2-…`） |
 
 - runner：`ubuntu-24.04`，job 超时 350 分钟；`concurrency` 保证同仓库同时只有一个构建
 - GitHub runner 在海外，下载 GitHub / 各路镜像都很快，**不需要代理**
@@ -384,9 +390,9 @@ sudo apt-get install -y build-essential clang flex bison g++ gawk \
   gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools \
   rsync swig unzip zlib1g-dev file wget curl qemu-utils upx-ucl libelf-dev
 
-# 2. 克隆 ImmortalWrt 25.12 源码
+# 2. 克隆 ImmortalWrt 25.12.2 源码（锁定正式版 tag；想跟分支最新提交把 v25.12.2 换成 openwrt-25.12）
 mkdir -p ~/sl3000 && cd ~/sl3000
-git clone -b openwrt-25.12 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+git clone -b v25.12.2 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
 
 # 3. 应用 SL-3000 设备支持 + 自定义文件
 cd openwrt
@@ -479,7 +485,7 @@ apt-get update && apt-get install -y build-essential clang flex bison g++ gawk \
   rsync swig unzip zlib1g-dev file wget curl qemu-utils upx-ucl libelf-dev
 
 mkdir -p ~/sl3000 && cd ~/sl3000
-git clone -b openwrt-25.12 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+git clone -b v25.12.2 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
 cd openwrt
 bash /repo/patch/apply-sl3000.sh .
 mkdir -p files && cp -r /repo/diy/files/. files/ && chmod 0755 files/etc/uci-defaults/*
