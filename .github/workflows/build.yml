@@ -27,9 +27,10 @@ concurrency:
 env:
   TZ: Asia/Shanghai
   REPO_SLUG: sl3000-immortalwrt-25.12
-  # 锁定的 ImmortalWrt 正式版 tag，同时决定自动跟踪的版本线（v25.12.x）。
+  # 版本线基准 tag：只用于确定自动跟踪的版本线前缀（v25.12 → 匹配 v25.12.x 最新正式 tag），
+  # 不是把构建固定在某个具体版本上，实际构建总是取上游该版本线的最新正式 tag。
   # 平时不用改：上游发布新的 v25.12.x 正式版后，定时任务会自动检测并构建。
-  # 跨大版本（如 26.x）时改成新版本线的 tag，例如 v26.1.0
+  # 跨大版本（如 26.x）时改成新版本线的任一正式 tag，例如 v26.1.0
   IMMORTALWRT_REF: v25.12.2
 
 jobs:
@@ -56,7 +57,7 @@ jobs:
               | sed -nE "s#.*refs/tags/(${prefix//./\\.}\.[0-9]+)\$#\1#p" | sort -V | tail -n1)
           fi
           latest_tag=${latest_tag:-$IMMORTALWRT_REF}
-          echo "跟踪版本线: ${prefix:-$IMMORTALWRT_REF} | 上游最新正式 tag: $latest_tag | 锁定值: $IMMORTALWRT_REF"
+          echo "跟踪版本线: ${prefix:-$IMMORTALWRT_REF} | 上游最新正式 tag: $latest_tag | 版本线基准: $IMMORTALWRT_REF"
 
           if [ -n "$INPUT_REF" ]; then
             ref="$INPUT_REF"; should_build=true; reason="手动指定 ref"

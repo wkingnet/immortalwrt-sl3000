@@ -1,6 +1,6 @@
 # SL-3000 · ImmortalWrt 25.12 固件构建仓库
 
-为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt 25.12.2**（锁定正式版 tag `v25.12.2`，内核 6.12；每天定时检查上游 25.12 版本线的新正式 tag，发布后自动构建）固件。
+为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt 25.12** 固件：基于上游 **25.12 版本线最新正式版 tag**（当前为 `v25.12.2`，内核 6.12），每天定时检查，上游发布新正式 tag 就自动构建。
 
 支持两种构建方式：**GitHub Actions 云编译**（推荐，零环境依赖）和 **本地构建**（Linux / WSL2 / Docker）。
 
@@ -31,7 +31,7 @@
 | 项目 | 说明 |
 | --- | --- |
 | 目标设备 | `sl_3000-emmc`（SL-3000 eMMC，U-Boot + GPT 布局） |
-| 系统 | ImmortalWrt 25.12.2（workflow 锁定正式版 tag `v25.12.2`，内核 6.12；定时任务自动检测并构建上游 25.12 线新正式版） |
+| 系统 | ImmortalWrt 25.12 最新正式版（当前 `25.12.2`，内核 6.12；自动跟踪上游 25.12 版本线的新正式 tag 并构建） |
 | 存储布局 | eMMC GPT：`kernel` 32M @4M、`rootfs` 2G @36M、`storage` @2036M 起（大小不限；bydd GPT 为剩余全部 ~113G） |
 | 无线驱动 | `kmod-mt7915e` + `kmod-mt7981-firmware` + `mt7981-wo-firmware`（MT7981B + MT7976CN，2.4G/5G） |
 | 无线校准（EEPROM） | 读取**本机 SPI-NOR 的 Factory 分区**（`0x180000` 起 `0x1000` 字节，`nvmem` cell `eeprom_factory_0`），**镜像里不含任何人的校准文件** |
@@ -167,9 +167,8 @@ cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
 产物文件名：`immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
 
 > GitHub Actions 构建在「收集固件」时会自动把 ImmortalWrt 版本号插入文件名前缀：
-> workflow 锁定正式版 tag（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2`），
-> 并自动取上游 25.12 版本线最新的正式 tag，产物即为
-> `immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`（上游发 `v25.12.3` 后会自动变成 `immortalwrt-25.12.3-…`）。
+> workflow 基于上游 25.12 版本线**最新的正式 tag** 构建（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2` 只用来确定跟踪的版本线，不是锁定构建版本），当前产物即为
+> `immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`；上游发布 `v25.12.3` 后自动变成 `immortalwrt-25.12.3-…`。
 > 下面命令里的文件名只是示例，请以实际下载到的为准。
 
 ### 方式 A：U-Boot WebUI（推荐，跨版本切换最稳）
@@ -236,13 +235,13 @@ LuCI 里对应位置：
 | 场景 | 构建侧改动 | 路由器侧刷法 | 是否保留配置 |
 | --- | --- | --- | --- |
 | 同一 25.12 版本线内（新正式 tag 如 `v25.12.2 → v25.12.3`，或加包） | **自动**：每天定时检查上游新正式 tag，发布后自动构建（也可手动 Run workflow） | `sysupgrade`（常规方式） | **保留**（推荐） |
-| 跨大版本（25.x → 26.x） | 改 `IMMORTALWRT_REF` 为新版本线 tag、核对补丁锚点与包名 | U-Boot WebUI 刷，或 `sysupgrade -n` | **不保留** |
+| 跨大版本（25.x → 26.x） | 把 `IMMORTALWRT_REF` 改成新版本线的 tag（确定新版本线）、核对补丁锚点与包名 | U-Boot WebUI 刷，或 `sysupgrade -n` | **不保留** |
 
 ### 1. 小版本升级（同 25.x 版本线内）
 
 #### 1.1 得到新固件
 
-workflow 锁定了正式版 tag（构建可复现），同时每天 **UTC 02:00（北京时间 10:00）** 定时检查上游 `immortalwrt/immortalwrt` 是否发布了 25.12 版本线的新正式 tag（`v25.12.x`，不含 `rc`）：
+workflow 始终基于上游 25.12 版本线的**最新正式 tag**（同一个 tag 的构建结果可复现），并每天 **UTC 02:00（北京时间 10:00）** 定时检查上游 `immortalwrt/immortalwrt` 是否发布了新的正式 tag（`v25.12.x`，不含 `rc`）：
 
 - 有新 tag 且本仓库还没发布过对应 Release → **自动**用新 tag 构建并发布 Release
 - 上游最新 tag 已经构建发布过 → 跳过，不会重复构建
@@ -293,11 +292,11 @@ sysupgrade /tmp/immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysup
 
 ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支列表为准；可用 `git ls-remote --heads https://github.com/immortalwrt/immortalwrt | grep openwrt-26` 查看）。需要检查：
 
-1. **改 workflow 的源码 tag**：`.github/workflows/build.yml` 里
+1. **改 workflow 跟踪的版本线**：`.github/workflows/build.yml` 里
    ```yaml
    IMMORTALWRT_REF: v25.12.2
    ```
-   改成新版本线的正式 tag（如 `v26.1.0`）。这一行同时决定自动检测的版本线（`v26.1.*`），改完后的定时任务会自动跟踪新版本线的新正式版；若新大版本尚无 tag，可暂时写分支名 `openwrt-26.xx`（此时不自动检测 tag）。README 中的版本号同步更新。
+   把 `v25.12.2` 改成新版本线的任一正式 tag（如 `v26.1.0` 或当时最新的 `v26.x.y`）。这一行决定自动检测的版本线前缀（`v26.1.*`），实际构建仍取该版本线最新正式 tag；若新大版本尚无 tag，可暂时写分支名 `openwrt-26.xx`（此时不自动检测 tag，直接按分支构建）。README 中的版本号同步更新。
 2. **核对补丁锚点**：`patch/apply-sl3000.sh` 改的 3 个文件（`filogic.mk`、`02_network`、`platform.sh`）每个大版本都可能重构（24.10→25.12 时 `platform.sh` 的 eMMC 分组就变过）。构建时看日志：
    - 脚本打印 `[WARN] ... 请手工添加` → 锚点失效，需对照新分支对应函数调整脚本；
    - workflow「生成 .config」一步有断言（设备、`luci-theme-argon`、`luci-app-wol`、`etherwake` 必须为 y），不满足会直接失败，不会带病往下编；
@@ -358,7 +357,7 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
 | 1 | 检出本仓库 | `actions/checkout@v4` |
 | 2 | 释放磁盘空间 | 删除 dotnet/android/ghc/CodeQL 等，给编译腾出磁盘 |
 | 3 | 安装编译依赖 | apt 安装 build-essential、flex、bison、swig 等 |
-| 4 | 克隆源码 | `immortalwrt/immortalwrt` 的解析结果 tag（`--depth 1`；`env.IMMORTALWRT_REF` 决定跟踪的版本线，默认 `v25.12.2` → 跟踪 `v25.12.*`） |
+| 4 | 克隆源码 | `immortalwrt/immortalwrt` 的解析结果 tag（上游最新正式 tag，`--depth 1`；`env.IMMORTALWRT_REF` 只用于确定版本线，`v25.12.2` → 跟踪 `v25.12.*`） |
 | 5 | 应用 SL-3000 设备支持 | 跑 `patch/apply-sl3000.sh`；把 `diy/files` 并进 `files/` 并 `chmod 0755` uci-defaults |
 | 6 | 更新 feeds | `./scripts/feeds update -a && ./scripts/feeds install -a` |
 | 7 | 生成 `.config` | 拷 `configs/sl3000-emmc.config` → `make defconfig`，并校验设备和软件包已选中（不满足直接失败） |
@@ -401,9 +400,12 @@ sudo apt-get install -y build-essential clang flex bison g++ gawk \
   gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools \
   rsync swig unzip zlib1g-dev file wget curl qemu-utils upx-ucl libelf-dev
 
-# 2. 克隆 ImmortalWrt 25.12.2 源码（锁定正式版 tag；想跟分支最新提交把 v25.12.2 换成 openwrt-25.12）
+# 2. 克隆 ImmortalWrt 25.12 最新正式版 tag 的源码（自动取上游当前最新 v25.12.x）
 mkdir -p ~/sl3000 && cd ~/sl3000
-git clone -b v25.12.2 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+TAG=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
+  | sed -nE 's#.*refs/tags/(v25\.12\.[0-9]+)$#\1#p' | sort -V | tail -n1)
+echo "使用 ImmortalWrt tag: $TAG"
+git clone -b "$TAG" --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
 
 # 3. 应用 SL-3000 设备支持 + 自定义文件
 cd openwrt
@@ -496,7 +498,10 @@ apt-get update && apt-get install -y build-essential clang flex bison g++ gawk \
   rsync swig unzip zlib1g-dev file wget curl qemu-utils upx-ucl libelf-dev
 
 mkdir -p ~/sl3000 && cd ~/sl3000
-git clone -b v25.12.2 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+# 取上游当前最新 25.12 正式版 tag
+TAG=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
+  | sed -nE 's#.*refs/tags/(v25\.12\.[0-9]+)$#\1#p' | sort -V | tail -n1)
+git clone -b "$TAG" --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
 cd openwrt
 bash /repo/patch/apply-sl3000.sh .
 mkdir -p files && cp -r /repo/diy/files/. files/ && chmod 0755 files/etc/uci-defaults/*
