@@ -227,8 +227,8 @@ sha256sum nl_wr8103-sysbackup-ssh.bin spinor_fip_by.bin mmcblk0_GPT_bydd.bin
    ```
    只写 `FIP`，**不要动** `BL2`、`Factory`、`Product`、`Custom`。
 4. **进入 U-Boot WebUI**：路由器断电，网线插 **LAN 口**；电脑网卡设固定 IP `192.168.1.100` / 掩码 `255.255.255.0`；**按住 RESET 键不放、通电，保持约 10–15 秒后松开**；浏览器打开 `http://192.168.1.1`。
-5. **刷 eMMC GPT**：在 U-Boot WebUI 里“GPT UPDATE”页，选择 `原厂固件刷机/mmcblk0_GPT_bydd.bin` 写入分区表，按页面提示等待完成。刷完后分区布局为：`kernel` 起始 `8192` / `65536` 扇区，`rootfs` 起始 `73728` / `4096000` 扇区，`storage` 起始 `4169728` / `238018527` 扇区（~113.5 GiB）。
-6. **刷本仓库固件**：GPT 刷好后重新按第 4 步进入 U-Boot WebUI，上传 `immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin` 开始刷机。
+5. **刷 eMMC GPT**：在 U-Boot WebUI 里点击“GPT UPDATE”页，选择 `原厂固件刷机/mmcblk0_GPT_bydd.bin` 写入分区表，按页面提示等待完成。刷完后分区布局为：`kernel` 起始 `8192` / `65536` 扇区，`rootfs` 起始 `73728` / `4096000` 扇区，`storage` 起始 `4169728` / `238018527` 扇区（~113.5 GiB）。
+6. **刷本仓库固件**：GPT 刷好后重新按第 4 步进入 U-Boot WebUI，点击“FIRMWARE UPDATE”页，上传 `immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin` 开始刷机。
 7. **进入系统**：等待约 1–2 分钟自动重启；把电脑网卡改回自动获取 IP，浏览器打开 `http://192.168.1.1` 进入 LuCI 设置密码，再按「[刷后验证](#刷后验证)」核对无线、分区和 IPv6 后缀。
 
 **注意**
