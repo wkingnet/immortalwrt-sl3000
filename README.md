@@ -1,49 +1,497 @@
-# SL-3000 · ImmortalWrt 25.12 GitHub Actions 云编译
+# SL-3000 · ImmortalWrt 25.12 固件构建仓库
 
-为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC，已刷 U-Boot + eMMC GPT）
-云编译 **ImmortalWrt 25.12**（`openwrt-25.12` 分支，内核 6.12）固件。
+为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt 25.12**（`openwrt-25.12` 分支，内核 6.12）固件。
 
-## 固件内容
+支持两种构建方式：**GitHub Actions 云编译**（推荐，零环境依赖）和 **本地构建**（Linux / WSL2 / Docker）。
 
-- 设备：`sl_3000-emmc`（eMMC，GPT 三分区 `kernel` 32M / `rootfs` 2G / `storage` 113G）
-- 无线：`kmod-mt7915e` + `kmod-mt7981-firmware` + `mt7981-wo-firmware`；
-  WiFi 校准（EEPROM）和 MAC 取自**本机 SPI-NOR 的 Factory 分区**（`nvmem`），镜像里不含任何人的校准文件
-- 软件包：`luci-theme-argon`（Argon 主题）、`luci-app-wol`（网络唤醒，自动带 `etherwake`）
-- 默认配置：`network.lan.ip6ifaceid=eui64`（LAN IPv6 后缀按 br-lan 的 MAC 生成固定后缀），
-  由 `diy/files/etc/uci-defaults/99-lan-ip6ifaceid` 在首次启动时写入
+---
+
+## 目录
+
+- [固件特性](#固件特性)
+- [目录结构](#目录结构)
+- [刷机前提](#刷机前提)
+- [刷机步骤](#刷机步骤)
+- [刷后验证](#刷后验证)
+- [GitHub Actions 云编译](#github-actions-云编译)
+- [本地构建](#本地构建)
+  - [Linux](#linux)
+  - [WSL2（Windows）](#wsl2windows)
+  - [Docker](#docker)
+- [定制固件：增删软件包、默认配置](#定制固件增删软件包默认配置)
+- [技术细节](#技术细节)
+- [排错 FAQ](#排错-faq)
+- [参考与致谢](#参考与致谢)
+
+---
+
+## 固件特性
+
+| 项目 | 说明 |
+| --- | --- |
+| 目标设备 | `sl_3000-emmc`（SL-3000 eMMC，U-Boot + GPT 布局） |
+| 系统 | ImmortalWrt 25.12（`openwrt-25.12`，内核 6.12） |
+| 存储布局 | eMMC GPT：`kernel` 32M @4M、`rootfs` 2G @36M、`storage` ~113G @2036M（bydd GPT） |
+| 无线驱动 | `kmod-mt7915e` + `kmod-mt7981-firmware` + `mt7981-wo-firmware`（MT7981B + MT7976CN，2.4G/5G） |
+| 无线校准（EEPROM） | 读取**本机 SPI-NOR 的 Factory 分区**（`0x180000` 起 `0x1000` 字节，`nvmem` cell `eeprom_factory_0`），**镜像里不含任何人的校准文件** |
+| MAC 地址 | 取自 NOR Factory `0x04`：2.4G=`0x04`、5G=`0x04+1`、LAN(gmac0)=`0x04-1`、WAN=`0x04-2` |
+| 预装软件包 | `luci-theme-argon`（Argon 主题 3.1.4，含 argon-config 中文包）、`luci-app-wol`（网络唤醒，含中文包）、`etherwake`（由 luci-app-wol 自动依赖引入） |
+| 默认配置 | `network.lan.ip6ifaceid='eui64'`：LAN 口 IPv6 后缀按 br-lan 的 MAC 生成（固定不变），由 `diy/files/etc/uci-defaults/99-lan-ip6ifaceid` 在首次启动时写入 |
+| 镜像格式 | `sysupgrade-tar`（tar 内含 FIT kernel + SquashFS rootfs + CONTROL） |
+
+---
 
 ## 目录结构
 
 ```
-.github/workflows/build.yml          # 云编译 workflow
-configs/sl3000-emmc.config           # 编译配置（目标设备 + 软件包）
-diy/files/etc/uci-defaults/          # 首次启动执行的默认配置脚本
-patch/apply-sl3000.sh                # 给 immortalwrt 源码注入 SL-3000 设备支持
-patch/dts/mt7981b-sl-3000-emmc.dts   # eMMC 设备树
-patch/dts/mt7981b-sl-3000.dts        # NOR 设备树（备用）
+.
+├── .github/workflows/build.yml          # GitHub Actions 云编译 workflow
+├── configs/sl3000-emmc.config           # 编译配置种子（目标设备 + 软件包）
+├── diy/
+│   └── files/                           # 会原样并进固件 rootfs 的自定义文件
+│       └── etc/uci-defaults/
+│           └── 99-lan-ip6ifaceid        # 首次启动：LAN IPv6 后缀设为 eui64
+├── patch/
+│   ├── apply-sl3000.sh                  # 给 immortalwrt 源码注入 SL-3000 设备支持
+│   └── dts/
+│       ├── mt7981b-sl-3000-emmc.dts     # SL-3000 eMMC 设备树（主用）
+│       └── mt7981b-sl-3000.dts          # SL-3000 NOR 设备树（备用）
+└── README.md
 ```
 
-## 使用方法
+`patch/apply-sl3000.sh` 会修改 immortalwrt 源码中的 3 个文件并复制 2 个 DTS：
 
-1. 在 GitHub 新建一个**公开**仓库（公开仓库的 runner 是 4 vCPU，私有仓库只有 2 vCPU，会慢很多），
-   把本目录所有文件推上去（注意 `.github/workflows/build.yml` 是隐藏目录，别漏）。
-2. 仓库 **Actions** 页 → 选择 `Build SL-3000 ImmortalWrt 25.12` → **Run workflow**。
-   （push 到 `main` 也会自动触发）
-3. 等待约 1～2 小时，完成后：
-   - Actions 运行页 → **Artifacts** 下载 `sl3000-immortalwrt-25.12`
-   - 或者直接到 **Releases** 下载（会自动打 tag 发布）
-4. 得到 `immortalwrt-25.12.x-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`，
-   用 U-Boot WebUI 刷入（不保留旧配置），或当前系统里 `sysupgrade -n`。
+| 文件 | 改动 |
+| --- | --- |
+| `target/linux/mediatek/dts/mt7981b-sl-3000-emmc.dts` | 新增：eMMC 设备树 |
+| `target/linux/mediatek/dts/mt7981b-sl-3000.dts` | 新增：NOR 设备树（`WITH_NOR=0` 可跳过） |
+| `target/linux/mediatek/image/filogic.mk` | 追加 `Device/sl_3000`、`Device/sl_3000-emmc` 设备定义（含无线依赖包） |
+| `target/linux/mediatek/filogic/base-files/etc/board.d/02_network` | 接口分组 `lan1 lan2 lan3` + `wan`；MAC 来源 |
+| `target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh` | `sl,3000*` 走 `emmc_do_upgrade`（kernel/rootfs 分区）与 `emmc_copy_config` |
 
-> 如果"发布 Release"步骤报权限错误：仓库 Settings → Actions → General →
-> Workflow permissions 选 **Read and write permissions**（workflow 里已声明 `contents: write`）。
+---
 
-## 带在固件里的默认设置
+## 刷机前提
 
-首次启动时 `99-lan-ip6ifaceid` 会把 `network.lan.ip6ifaceid` 设为 `eui64`（若未设置），随后脚本自动删除；
-刷完开机在 LuCI「网络 → 接口 → LAN → 编辑 → 高级设置 → IPv6 后缀」即为 `eui64`。
+> 本固件针对的是**已经刷好 U-Boot 和 eMMC GPT** 的 SL-3000（网上常见的"玩数码的阿三"方案 / bydd GPT）。
+> 如果你的机器还是原厂系统，请先完成 U-Boot 和 GPT 的刷入（见下文），再刷本固件。
 
-## 关于自制代码来源
+### 1. 需要的状态
 
-设备补丁基于社区资料（wuhanhao456/sl3000-openwrt、shenzt68 PR、hanwckf/immortalwrt-mt798x 的 dailook DTS）
-适配 ImmortalWrt 25.12，可与 `sl3000-immortalwrt25.12/` 本地补丁目录对照。
+| 条件 | 说明 | 如何确认 |
+| --- | --- | --- |
+| NOR `FIP` 分区已刷 U-Boot | 可进 U-Boot WebUI（`192.168.1.1`） | 按住 RESET 通电 10–15 秒，电脑设 `192.168.1.100` 能打开页面 |
+| eMMC 已刷 GPT | 分区为 `kernel` / `rootfs` / `storage` | 系统内 `cat /proc/partitions`，或看 `/dev/disk/by-partlabel/` |
+| NOR `Factory` 分区完好 | 含本机 WiFi 校准（EEPROM）与 MAC | **绝对不要覆盖/擦除**；`cat /proc/mtd` 能看到 `Factory` |
+| 固件分区表一致 | `platform.sh` 按 `kernel`、`rootfs` 分区名升级 | `cat /proc/cmdline` 中有 `root=PARTLABEL=rootfs` |
+
+### 2. 还没刷 U-Boot / GPT 的话（从原厂开始）
+
+大致流程（社区教程，供参考，风险自负）：
+
+1. **开 SSH**：在原厂后台「管理 → 备份/升级」导入 `nl_wr8103-sysbackup-ssh.bin` 配置备份，重启后 Dropbear SSH 开启。
+2. **刷 U-Boot（FIP）**：把 `spinor_fip_by.bin` 传到 `/tmp`，SSH 执行
+   ```bash
+   mtd write /tmp/spinor_fip_by.bin FIP
+   ```
+3. **进 U-Boot WebUI**：按住 RESET 通电 10–15 秒进入，电脑设固定 IP `192.168.1.100`，浏览器打开 `http://192.168.1.1`：
+   - 先刷 **eMMC GPT**（`mmcblk0_GPT_bydd.bin`）
+   - 再刷 **固件**（本仓库构建出的 `…sl_3000-emmc-squashfs-sysupgrade.bin`）
+4. 自动重启进入 ImmortalWrt（默认 `192.168.1.1`）。
+
+> ⚠️ **刷机前务必备份**：整片 32MB SPI-NOR（至少备份 `Factory`、`FIP`、`BL2`、`Product`、`Custom`）和 eMMC 关键区域。
+> 刷 U-Boot / GPT 有变砖风险，需 TTL 串口（115200 8N1，出厂已焊针脚）救砖。
+> 本仓库的 `patch/` 不需要你重新制作 U-Boot / GPT 文件，直接用社区现成方案即可。
+
+---
+
+## 刷机步骤
+
+产物文件名：`immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
+
+### 方式 A：U-Boot WebUI（推荐，跨版本切换最稳）
+
+1. 路由器断电，网线插 **LAN 口**；电脑网卡设固定 IP `192.168.1.100` / 掩码 `255.255.255.0`
+2. **按住 RESET 键不放，通电，保持约 10–15 秒后松开**，进入 U-Boot WebUI
+3. 浏览器打开 `http://192.168.1.1`，选择固件文件上传 → 开始刷机（**不要重新刷 GPT**，GPT 已经刷过就只刷固件）
+4. 等待自动重启（约 1–2 分钟），把电脑改回自动获取 IP
+5. 新系统地址 `192.168.1.1`，SSH 用户名 `root`（首次登录在 LuCI 设置密码）
+
+U-Boot 直接写 `kernel` + `rootfs` 分区，旧系统的配置不会带过去。
+
+### 方式 B：系统内 sysupgrade（不保留配置）
+
+仅当**当前正在运行的固件**的 `/lib/upgrade/platform.sh` 已包含 `sl,3000` 支持时才可用：
+
+```bash
+grep -q 'sl,3000' /lib/upgrade/platform.sh && echo OK || echo "请用 U-Boot WebUI 刷"
+```
+
+输出 `OK` 时：
+
+```bash
+scp immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
+ssh root@192.168.1.1
+sysupgrade -n /tmp/immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+```
+
+- `-n` = 不保留配置（跨版本推荐；同版本小升级可去掉 `-n` 保留配置）
+- 刷写过程中 SSH 断开属正常，等设备自动重启完成
+
+### 从 24.10 或其他旧固件切到 25.12
+
+- 建议用**方式 A**（U-Boot WebUI）直接刷，不保留旧配置
+- 旧 24.10 若也是带 `sl,3000` 支持的社区编译版，方式 B 的 `sysupgrade -n` 同样可用
+
+---
+
+## 刷后验证
+
+```bash
+cat /proc/mtd                              # 应能看到 Factory（来自 SPI-NOR）
+iwinfo                                     # 应看到 2.4G / 5G 无线接口
+dmesg | grep -iE 'mt7915|eeprom|7981'      # 不应出现 eeprom load fail / Invalid MAC
+ls /lib/firmware/mediatek/                 # mt7981_wo.bin、mt7981_wm.bin 等
+ip link                                    # lan1 lan2 lan3 wan
+ip -6 addr show dev br-lan                 # 后缀应为 xx:xx:xx:ff:fe:xx:xx:xx（eui64）
+uci get network.lan.ip6ifaceid             # eui64
+ls /etc/uci-defaults/99-lan-ip6ifaceid     # 首次启动执行后已被删除（正常）
+```
+
+LuCI 里对应位置：
+
+- 主题：系统 → 系统 → 语言和界面 → 设计 → `Argon`
+- IPv6 后缀：网络 → 接口 → LAN → 编辑 → 高级设置 → IPv6 后缀 → `eui64`
+- WOL：网络 → 网络唤醒
+
+---
+
+## GitHub Actions 云编译
+
+### 使用步骤
+
+1. 仓库保持 **Public**（公开仓库 runner 是 4 vCPU / 16 GB 内存；私有仓库只有 2 vCPU，会慢很多，且接近 6 小时的 job 上限）
+2. 触发构建，二选一：
+   - **push** 到 `main` 分支自动触发（只改 `README.md` 不触发）
+   - 仓库 **Actions** 页 → `Build SL-3000 ImmortalWrt 25.12` → **Run workflow**
+3. 等待约 **1–2 小时**（首次需下载全部源码包）
+4. 获取固件，二选一：
+   - Actions 运行页底部 **Artifacts** → 下载 `sl3000-immortalwrt-25.12`（保留 90 天）
+   - 仓库 **Releases** 页 → 自动发布的 `v25.12-日期-时间`（含 `*sysupgrade.bin` 与 `sha256sums.txt`）
+
+> 如果「发布 Release」步骤报权限错误：仓库 **Settings → Actions → General → Workflow permissions** 选
+> **Read and write permissions**（workflow 里已声明 `permissions: contents: write`）。不需要 Release 可删掉 workflow 最后一步。
+
+### workflow 做了什么（`.github/workflows/build.yml`）
+
+| # | 步骤 | 说明 |
+| --- | --- | --- |
+| 1 | 检出本仓库 | `actions/checkout@v4` |
+| 2 | 释放磁盘空间 | 删除 dotnet/android/ghc/CodeQL 等，给编译腾出磁盘 |
+| 3 | 安装编译依赖 | apt 安装 build-essential、flex、bison、swig 等 |
+| 4 | 克隆源码 | `immortalwrt/immortalwrt` 的 `openwrt-25.12` 分支（`--depth 1`） |
+| 5 | 应用 SL-3000 设备支持 | 跑 `patch/apply-sl3000.sh`；把 `diy/files` 并进 `files/` 并 `chmod 0755` uci-defaults |
+| 6 | 更新 feeds | `./scripts/feeds update -a && ./scripts/feeds install -a` |
+| 7 | 生成 `.config` | 拷 `configs/sl3000-emmc.config` → `make defconfig`，并校验设备和软件包已选中（不满足直接失败） |
+| 8 | 缓存 `dl/` | `actions/cache@v4`，重复构建不必重新下载数百 MB 源码包 |
+| 9 | 下载源码包 | `make download`，失败自动降级单线程重试最多 3 轮 |
+| 10 | 编译固件 | `make -j$(nproc) V=s`，失败降级 `-j1` 续编 |
+| 11 | 收集固件 | 取 `*sl_3000-emmc*sysupgrade.bin` + `sha256sums.txt` 到 `out/` |
+| 12 | 上传 Artifact | `actions/upload-artifact@v4`，名字 `sl3000-immortalwrt-25.12` |
+| 13 | 发布 Release | `gh release create v25.12-<日期时间> … --latest` |
+
+- runner：`ubuntu-24.04`，job 超时 350 分钟；`concurrency` 保证同仓库同时只有一个构建
+- GitHub runner 在海外，下载 GitHub / 各路镜像都很快，**不需要代理**
+
+### 修改构建内容
+
+- 改软件包 / 目标：编辑 `configs/sl3000-emmc.config` 后 push
+- 改设备树 / 补丁：编辑 `patch/` 下文件后 push
+- 注意 workflow 的 `paths-ignore` 只忽略 `README.md`，其他任何文件变更都会触发
+
+---
+
+## 本地构建
+
+### 通用准备
+
+- x86_64 Linux（Ubuntu 22.04 / 24.04 或 WSL2），**非 root 用户**最省事
+- 磁盘：源码 + 编译产物约 15–25 GB，建议源目录所在分区 ≥ 30 GB 空闲
+- 内存：≥ 8 GB（`-j$(nproc)` 时核数太多而内存小容易 OOM，可用 `-j8` 或更小）
+- 网络：需能访问 GitHub 及各类源码镜像；国内网络建议配置代理（见 WSL 一节）
+
+### Linux
+
+```bash
+# 1. 安装编译依赖
+sudo apt-get update
+sudo apt-get install -y build-essential clang flex bison g++ gawk \
+  gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools \
+  rsync swig unzip zlib1g-dev file wget curl qemu-utils upx-ucl libelf-dev
+
+# 2. 克隆 ImmortalWrt 25.12 源码
+mkdir -p ~/sl3000 && cd ~/sl3000
+git clone -b openwrt-25.12 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+
+# 3. 应用 SL-3000 设备支持 + 自定义文件
+cd openwrt
+bash ../patch/apply-sl3000.sh .
+mkdir -p files && cp -r ../diy/files/. files/
+chmod 0755 files/etc/uci-defaults/*
+
+# 4. 更新 feeds，生成配置
+./scripts/feeds update -a
+./scripts/feeds install -a
+cp ../configs/sl3000-emmc.config .config
+make defconfig
+
+# 5. 核对关键配置（应都出现）
+grep -E 'DEVICE_sl_3000-emmc|luci-theme-argon|luci-app-wol|etherwake' .config
+
+# 6. 下载 + 编译（可多轮重试下载）
+make download -j$(nproc) V=s
+make -j$(nproc) V=s
+```
+
+产物：
+
+```
+bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-sl_3000-emmc-initramfs-kernel.bin
+```
+
+> 编译中断（断电、被关终端、某包失败重试后）直接重新执行 `make -j$(nproc) V=s` 即可从断点续编，已完成的包不会重编。
+
+### WSL2（Windows）
+
+前提：`wsl -l -v` 显示版本为 **2**（WSL1 不支持 OpenWrt 编译）。
+
+```bash
+# 在 WSL 终端里执行（步骤同 Linux，但有几点 WSL 特别注意）
+mkdir -p ~/sl3000 && cd ~/sl3000
+# 把本仓库放到 ~/sl3000 下（可以 git clone 你自己的仓库，或从 Windows 侧 cp 过来）
+
+# 注意 1：不要在 /mnt/c 下编译（9P 文件系统慢且易出权限问题），一定放在 ~/ 等 ext4 路径
+# 注意 2：如果你以 root 身份编译，必须加 FORCE_UNSAFE_CONFIGURE=1（GNU tar 的 configure 会拒绝 root）
+export FORCE_UNSAFE_CONFIGURE=1
+# 注意 3：清理掉从 Windows 继承来的 PATH，避免 GNU find 4.10 报 "relative path 'files/dotnet'"（见 FAQ）
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# 问题 4：国内网络慢/超时——让 WSL 走 Windows 代理（把端口换成你代理软件的混合端口）
+#   若代理监听 127.0.0.1:1080（镜像网络模式）或网关 IP:1080（NAT 模式）：
+HOST_IP=$(ip route show default | awk '{print $3}')
+export http_proxy=http://$HOST_IP:1080 https_proxy=http://$HOST_IP:1080
+export all_proxy=socks5h://$HOST_IP:1080
+#   （也可以在 ~/.bashrc 里写 proxy_on() 函数并 source，按需开关）
+
+# 然后同 Linux 步骤 2~6
+```
+
+取回 Windows：
+
+```bash
+cp bin/targets/mediatek/filogic/*sl_3000-emmc*sysupgrade.bin /mnt/c/Users/<你的用户名>/Desktop/
+# 或在 Windows 资源管理器访问：\\wsl$\Ubuntu\home\<用户名>\sl3000\openwrt\bin\targets\mediatek\filogic\
+```
+
+WSL 内存限制：默认约为主机内存一半。可在 Windows 用户目录建 `.wslconfig`：
+
+```ini
+[wsl2]
+memory=12GB
+processors=16
+```
+
+然后 `wsl --shutdown` 重启 WSL 生效。
+
+### Docker
+
+```bash
+# 在仓库根目录（本 README 所在目录）执行
+docker run --rm -it -v "$PWD":/repo -w /repo ubuntu:24.04 bash
+
+# 容器内：
+apt-get update && apt-get install -y build-essential clang flex bison g++ gawk \
+  gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3-setuptools \
+  rsync swig unzip zlib1g-dev file wget curl qemu-utils upx-ucl libelf-dev
+
+mkdir -p ~/sl3000 && cd ~/sl3000
+git clone -b openwrt-25.12 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+cd openwrt
+bash /repo/patch/apply-sl3000.sh .
+mkdir -p files && cp -r /repo/diy/files/. files/ && chmod 0755 files/etc/uci-defaults/*
+./scripts/feeds update -a && ./scripts/feeds install -a
+cp /repo/configs/sl3000-emmc.config .config
+make defconfig
+make download -j$(nproc) V=s && make -j$(nproc) V=s
+```
+
+产物留在容器内 `~/sl3000/openwrt/bin/...`，需要在退出前 `cp` 到 `/repo/out/` 以便从宿主机取走。
+
+---
+
+## 定制固件：增删软件包、默认配置
+
+### 增加软件包
+
+1. **官方 feed 里有的包**（ImmortalWrt 25.12 自带 `packages`、`luci`、`routing`、`telephony`、`video` 五个 feed）：
+   - 在 `configs/sl3000-emmc.config` 追加 `CONFIG_PACKAGE_<包名>=y`，例如
+     ```
+     CONFIG_PACKAGE_luci-app-sqm=y
+     CONFIG_PACKAGE_luci-app-ttyd=y
+     CONFIG_PACKAGE_kmod-usb3=y
+     ```
+   - 或者本地 `make menuconfig` → 按 `/` 搜索包名 → 选中 → 保存到 `.config`（然后把需要的行抄回 `configs/sl3000-emmc.config` 以固化）
+   - 查包名：`./scripts/feeds search <关键字>` / `./scripts/feeds list | grep xxx`
+   - 注意：`luci-app-xxx` 若要中文界面，可同时加 `luci-i18n-xxx-zh-cn=y`（部分包会自动带出）
+2. **第三方插件（不在 feed 里）**：把包源码克隆进 `openwrt/package/` 目录（目录里须有 `Makefile`），再在 `.config` 里选 `CONFIG_PACKAGE_<名字>=y`
+   ```bash
+   git clone https://github.com/作者/插件仓库 /tmp/plugin
+   cp -r /tmp/plugin/luci-app-xxx package/luci-app-xxx
+   ```
+   或者往 `feeds.conf.default` 追加 `src-git myfeed https://...;分支`，再 `./scripts/feeds update myfeed && ./scripts/feeds install -a -p myfeed`。
+3. 改完 `.config` 后：
+   ```bash
+   make defconfig      # 自动补齐依赖
+   make -j$(nproc) V=s # 增量编译
+   ```
+4. 注意：`kmod-*` 内核模块建议一律编进固件；刷完后在线装（ImmortalWrt 25.12 是 `apk`：`apk update && apk add <包>`）虽然也能装普通包，但自编译固件不一定有匹配 ABI 的在线 kmod。
+
+### 增加默认配置（uci-defaults）
+
+`diy/files/` 下的内容会在打包时并进 rootfs（相当于源码树里的 `files/` 目录）：
+
+- `diy/files/etc/uci-defaults/<名字>`：**首次启动**执行一次，退出码 0 后自动删除。适合做一次性默认值设置。
+- 例：本仓库的 `99-lan-ip6ifaceid`：
+  ```sh
+  #!/bin/sh
+  # 默认设置 LAN 的 IPv6 后缀为 eui64（根据 br-lan 的 MAC 生成固定后缀）
+  if [ -z "$(uci -q get network.lan.ip6ifaceid)" ]; then
+      uci set network.lan.ip6ifaceid="eui64"
+      uci commit network
+  fi
+  exit 0
+  ```
+- 也可以直接覆盖配置文件：`diy/files/etc/config/xxx`（整个文件替换，升级保留配置时会被保留）。
+
+---
+
+## 技术细节
+
+### 1. 设备树（`patch/dts/mt7981b-sl-3000-emmc.dts`）
+
+- `#include "mt7981b.dtsi"`：ImmortalWrt 25.12（内核 6.12）上游写法（24.10 时代是 `mt7981.dtsi`）
+- **eMMC**：`&mmc0` 8-bit eMMC（`cap-mmc-highspeed`，52 MHz），`root=PARTLABEL=rootfs rootwait`（由 U-Boot 的 GPT 分区承载）
+- **SPI-NOR**：`&spi2`（引脚 `spi2`/`spi2_wp_hold`）挂 `jedec,spi-nor`，分区表：
+  `BL2`(1M) / `u-boot-env`(512K) / `Factory`(2M @0x180000) / `FIP`(2M @0x380000)
+- **无线校准**：`Factory` 分区内 `nvmem-layout` 定义了两个 cell：
+  - `eeprom_factory_0: eeprom@0`（`0x0`，`0x1000` 字节）—— 原厂 `MT7981_iPAiLNA_EEPROM.bin` 同内容
+  - `macaddr_factory_4: macaddr@4`（`mac-base`，`0x4` 起 6 字节）
+  - `&wifi { nvmem-cells = <&eeprom_factory_0>, <&macaddr_factory_4 0>; nvmem-cell-names = "eeprom", "mac-address"; }`
+    驱动（mt7915e）通过 `nvmem` 取 eeprom；**若取不到**才会回退请求固件文件
+    `mediatek/mt7981_eeprom_mt7976_dbdc.bin`（这就是"自编译固件没无线"的根因）。
+  - `band@1`（5G）：`macaddr_factory_4 1`（即 `0x04+1`）
+- **有线**：`&eth` + `&mdio_bus` 上 `mediatek,mt7531` 交换芯片，端口 `port@0..2` = `lan1..lan3`，`port@3` = `wan`，`port@6` = CPU → `gmac0`（2500base-x）
+  - `gmac0` MAC = `macaddr_factory_4 (-1)`；`wan` 口 MAC = `macaddr_factory_4 (-2)`
+- LED（GPIO 10/11/12 = 红/绿/蓝）、按键（GPIO 1 reset、GPIO 0 mesh）、USB（`&usb_phy`/`&xhci`）沿用社区 DTS
+
+> 与 24.10 适配版的主要区别：用 `mt7981b.dtsi`；EEPROM 由 `mediatek,mtd-eeprom` 改为 `nvmem` cell（25.12 上游惯例）；`&wifi` 加 `#address-cells/#size-cells` 以容纳 `band@1`。
+
+### 2. 设备定义（`filogic.mk`，由 apply 脚本追加）
+
+```
+define Device/sl_3000-emmc
+  DEVICE_VENDOR := SL
+  DEVICE_MODEL := 3000 eMMC
+  DEVICE_DTS := mt7981b-sl-3000-emmc
+  DEVICE_DTS_DIR := ../dts
+  SUPPORTED_DEVICES := sl,3000-emmc
+  DEVICE_PACKAGES := kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware \
+	f2fsck losetup mkf2fs kmod-fs-f2fs kmod-mmc
+  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
+endef
+```
+
+- 三个无线包缺一不可：`kmod-mt7915e`（MT7981/MT7915 系列驱动，24.10/25.12 中 MT7981 走该驱动）、
+  `kmod-mt7981-firmware`（wm/wa/rom_patch 固件）、`mt7981-wo-firmware`（`mt7981_wo.bin`，外置包，不选中就没有无线）
+- 默认 `KERNEL` 规则已是 `lzma | fit lzma <dtb>`，无需在设备定义里重复
+- 镜像为 `sysupgrade-tar`：tar 包含 `sysupgrade-sl_3000-emmc/{CONTROL,kernel,root}`
+
+### 3. `02_network`
+
+- 接口布局：加入 `ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" wan` 分组（交换机 3 个 LAN + 1 个 WAN）
+- MAC：`mediatek_setup_macs` 里新增 `sl,3000` / `sl,3000-emmc` 分支（`Factory 0x04`）
+
+### 4. `platform.sh`
+
+- `platform_do_upgrade`：`sl,3000*` 进入 eMMC 组：`CI_KERNPART="kernel"`、`CI_ROOTPART="rootfs"`、`emmc_do_upgrade "$1"`
+- `platform_copy_config`：`sl,3000*` 进入 `emmc_copy_config` 组（sysupgrade 保留配置时把备份写到 rootfs）
+
+### 5. 镜像校验参考（已构建验证）
+
+- `sha256sum -c sha256sums` 全部 OK
+- manifest 含：`luci-theme-argon 3.1.4-r20261113`、`luci-app-wol`、`etherwake 1.09-r5`、`kmod-mt7915e`、`kmod-mt7981-firmware`、`mt7981-wo-firmware 20261019-r3`
+- rootfs 内确认含：`etc/uci-defaults/99-lan-ip6ifaceid`(0755)、`www/luci-static/argon/...`、`www/luci-static/resources/view/wol.js`、`/usr/bin/etherwake`、`/lib/firmware/mediatek/mt7981_wm.bin`、`mt7981_wo.bin`
+- kernel FIT 的 DTB 含：`sl,3000-emmc`、`SL-3000 eMMC`、`mediatek,mt7981-wmac`、`eeprom_factory_0`
+
+---
+
+## 排错 FAQ
+
+**Q1：刷完没有无线**
+- `dmesg | grep -iE 'mt7915|eeprom'` 看是什么问题
+  - `eeprom load fail` / 找不到 eeprom：确认 DTS 已把 NOR `Factory` 暴露出来（`cat /proc/mtd` 有 `Factory`）且 nvmem 生效；也可能是 NOR 分区被改动
+  - 固件文件缺失：确认 `/lib/firmware/mediatek/` 下有 `mt7981_wm.bin`、`mt7981_wa.bin`、`mt7981_rom_patch.bin`、`mt7981_wo.bin`
+- 切记：**不要使用别人提取的 EEPROM 文件**，每台机器的校准数据不同
+
+**Q2：WAN 口没网 / LAN、WAN 口对不上**
+- 确认 `02_network` 里 `sl,3000*` 位于 `ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" wan` 分组；DTS 里 `port@3` label 为 `wan`
+- 检查 `ip link` 是否有 `lan1 lan2 lan3 wan` 四个口
+
+**Q3：WSL 编译报 `configure: error: you should not run configure as root (set FORCE_UNSAFE_CONFIGURE=1 ...)`**
+- 以 root 编译时设置 `export FORCE_UNSAFE_CONFIGURE=1` 后再跑；或切换到普通用户编译
+
+**Q4：WSL 编译最后阶段报 `find: The relative path 'files/dotnet' is included in the PATH ... insecure in combination with -execdir`**
+- Ubuntu 24.04+/26.04 的 GNU find 4.10 拒绝 `PATH` 里含相对路径（从 Windows 继承的 `C:\Program Files\dotnet` 转成 WSL PATH 时被空格拆坏成 `files/dotnet`）
+- 编译前清理 PATH：
+  ```bash
+  export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  ```
+  然后重跑 `make -j$(nproc) V=s`（前面的包都编好了，会直接续到镜像生成）
+
+**Q5：`make download` 大量 `curl: (28) timeout` / `404` / `Download failed.`**
+- 单个镜像失败是正常的（download.pl 按镜像列表逐个重试，自动回退到下一个）。只有某个文件所有镜像都失败时 `make download` 才会失败退出
+- 失败就重跑 `make download -j$(nproc) V=s`；国内网络优先检查代理是否生效；GitHub runner 上不存在此问题
+
+**Q6：GitHub Actions「发布 Release」步骤 403**
+- Settings → Actions → General → Workflow permissions → Read and write permissions；或者删掉 workflow 最后一步，只用 Artifact
+
+**Q7：GitHub Actions 编译时间过长 / 超时**
+- 确认仓库为 Public（4 vCPU）；私有仓库只有 2 vCPU，会接近 6 小时 job 上限
+- 第二次起 `dl/` 缓存命中会快很多
+
+**Q8：跨版本 sysupgrade 保留配置失败/异常**
+- 用 `sysupgrade -n` 不保留配置刷一次即可；或直接用 U-Boot WebUI
+
+**Q9：进不去 U-Boot WebUI**
+- 按住 RESET 后通电保持 10–15 秒再松开；电脑固定 IP `192.168.1.100`；换浏览器隐身窗口访问 `192.168.1.1`
+- 仍不行用 TTL 串口（115200 8N1）中断进命令行，用 `mtkupgrade` 刷
+
+**Q10：编译一次后想改点东西重新出固件**
+- 只改 `.config` / 包：`make defconfig && make -j$(nproc) V=s`（增量）
+- 改了 DTS：apply 脚本是幂等的（重复执行会 SKIP 已有补丁），直接把新 DTS 覆盖到 `openwrt/target/linux/mediatek/dts/` 后重新 `make -j$(nproc) V=s`
+- 改了 `diy/files/`：直接同步到 `openwrt/files/` 后 `make -j$(nproc) V=s`（或 `rm -rf build_dir/target-*/root-mediatek` 触发 rootfs 重建）
+
+---
+
+## 参考与致谢
+
+- 恩山蓝莲花（blue_lotus）：《首发司络sl-3000自己编译的immortalwrt24.10固件》（[thread-8418797](https://www.right.com.cn/forum/thread-8418797-1-1.html)）、《司络sl-3000最新内核没有wifi的临时解决方法》（[thread-8418367](https://www.right.com.cn/forum/thread-8418367-1-1.html)）
+- dailook：hanwckf/immortalwrt-mt798x [PR #352](https://github.com/hanwckf/immortalwrt-mt798x/pull/352)（SL-3000 DTS、02_network、caldata）
+- [wuhanhao456/sl3000-openwrt](https://github.com/wuhanhao456/sl3000-openwrt)、shenzt68/Actions-OpenWrt-Nginx PR #12（24.10 主线 DTS / 云编译）
+- [Sonui 的手账：给 SL3000 刷 ImmortalWrt](https://blog.sonui.cn/notes/sl3000-immortalwrt/)
+- OpenWrt / ImmortalWrt / mt76 上游项目
+
+## 免责声明
+
+本仓库为个人自用固件构建脚本，按现状提供。刷机有风险（变砖、数据丢失），请自行先备份原厂 SPI-NOR / Factory 分区并确认自己的硬件版本；因使用本仓库造成的一切后果由使用者自行承担。
