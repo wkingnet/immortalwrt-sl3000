@@ -13,6 +13,7 @@
 - [刷机前提](#刷机前提)
 - [刷机步骤](#刷机步骤)
 - [刷后验证](#刷后验证)
+- [固件升级](#固件升级)
 - [GitHub Actions 云编译](#github-actions-云编译)
 - [本地构建](#本地构建)
   - [Linux](#linux)
@@ -213,6 +214,98 @@ LuCI 里对应位置：
 - 主题：系统 → 系统 → 语言和界面 → 设计 → `Argon`
 - IPv6 后缀：网络 → 接口 → LAN → 编辑 → 高级设置 → IPv6 后缀 → `eui64`
 - WOL：网络 → 网络唤醒
+
+---
+
+## 固件升级
+
+固件升级分两步：**先重新构建一次新固件，再在路由器上用 `sysupgrade` 刷入**。无论小版本还是跨大版本，GPT 分区表、U-Boot、NOR 的 `BL2`/`FIP`/`Factory` 以及 eMMC `storage` 分区都**不需要动**（升级只写 `kernel`、`rootfs` 分区）。
+
+| 场景 | 构建侧改动 | 路由器侧刷法 | 是否保留配置 |
+| --- | --- | --- | --- |
+| 同一 `openwrt-25.12` 分支内（内核小版本/安全更新/加包） | 重新跑 Actions 即可 | `sysupgrade`（常规方式） | **保留**（推荐） |
+| 跨大版本（25.x → 26.x） | 改 workflow 分支、核对补丁锚点与包名 | U-Boot WebUI 刷，或 `sysupgrade -n` | **不保留** |
+
+### 1. 小版本升级（同 25.x 分支内）
+
+#### 1.1 得到新固件
+
+workflow 每次运行都是重新 `git clone -b openwrt-25.12` + `./scripts/feeds update -a`，所以**重新跑一遍就能拿到上游最新提交和最新软件包版本**：
+
+- 仓库 **Actions** → `Build SL-3000 ImmortalWrt 25.12` → **Run workflow**（或 push 任意非 README 改动触发）
+- 约 1–2 小时完成后，在 **Releases**（`v25.12-日期-时间`）或 Actions 的 **Artifacts** 下载新的 `immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
+- 下载后校验：`sha256sum -c sha256sums`
+- 如果这次升级要增删软件包/默认配置：改 `configs/sl3000-emmc.config` 或 `diy/files/` 后 push，再构建
+
+#### 1.2 路由器上升级（保留配置）
+
+**方式 1：LuCI**
+
+系统 → 备份/升级 → 上传新的 `…sysupgrade.bin` → 勾选**保留配置** → 刷写。
+
+**方式 2：SSH**
+
+```bash
+scp immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
+ssh root@192.168.1.1
+sysupgrade /tmp/immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+```
+
+刷写期间 SSH 会断开，等设备自动重启（1–2 分钟）后重新连接即可。
+
+#### 1.3 升级注意
+
+- **升级前先备份**：LuCI「系统 → 备份/升级」下载配置备份，或 `sysupgrade -b /tmp/backup.tar.gz` 传到电脑；同时把当前能用的那版 `.bin` 留在本地，方便回退。
+- **保留配置不会保留**：手动 `apk add` 装的包（含 kmod）不会自动重装；内置的 argon、wol、etherwake、无线驱动等编在镜像里，会随新固件一起更新。在线装过的额外包升级后再装一次，或直接写进 `configs/sl3000-emmc.config` 编进固件。
+- **kmod ABI**：第三方 kmod 必须与内核版本/配置严格一致；自编固件里集成的 kmod 会随固件一起更新，无需处理。
+- **升级后验证**：`iwinfo`（无线在）、`uci get network.lan.ip6ifaceid`（应为 `eui64`）、`dmesg | grep -iE 'mt7915|eeprom'`。
+- 若升级后异常：先用 `sysupgrade -n`（不保留配置）重刷一次；仍不行用保留的旧固件刷回（或 U-Boot WebUI 兜底）。
+
+### 2. 大版本升级（25.x → 26.x）
+
+大版本升级比小版本多一层：**要先让仓库适配新分支**，然后按"跨大版本"的方式刷机（不保留配置）。
+
+#### 2.1 仓库适配新分支
+
+ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支列表为准；可用 `git ls-remote --heads https://github.com/immortalwrt/immortalwrt | grep openwrt-26` 查看）。需要检查：
+
+1. **改 workflow 的源码分支**：`.github/workflows/build.yml` 里
+   ```yaml
+   git clone -b openwrt-25.12 --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+   ```
+   把 `openwrt-25.12` 改成新分支名；README 中的版本号同步更新。
+2. **核对补丁锚点**：`patch/apply-sl3000.sh` 改的 3 个文件（`filogic.mk`、`02_network`、`platform.sh`）每个大版本都可能重构（24.10→25.12 时 `platform.sh` 的 eMMC 分组就变过）。构建时看日志：
+   - 脚本打印 `[WARN] ... 请手工添加` → 锚点失效，需对照新分支对应函数调整脚本；
+   - workflow「生成 .config」一步有断言（设备、`luci-theme-argon`、`luci-app-wol`、`etherwake` 必须为 y），不满足会直接失败，不会带病往下编；
+   - 验证锚点的办法：apply 脚本末尾会 `grep -n 'sl_3000\|sl,3000'` 打印 3 个文件里的命中行，再 `grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_sl_3000-emmc=y' .config`。
+3. **核对软件包名**：新分支里包名/依赖可能变化，`./scripts/feeds update -a && ./scripts/feeds install -a` 之后用 `./scripts/feeds search <名字>` 确认，再改 `configs/sl3000-emmc.config`。
+4. **核对内核/DTS 写法**：新版内核（如 6.12 → 6.18+）的 `mt7981b.dtsi`、`&wifi` nvmem、`&mdio_bus`/`mt7531`、SPI-NOR 分区写法可能调整；MT7981 的驱动归属（目前是 `kmod-mt7915e`）也可能变化。做法：参照新分支自带的同类机型（如 `mt7981b-huasifei-wh3000-emmc.dts`）对比修改 `patch/dts/mt7981b-sl-3000-emmc.dts` 和 `DEVICE_PACKAGES`。
+5. 改完 push / 手动 Run workflow 构建；若 apply 脚本报 WARN 或编译报 DTS/依赖错误，按日志修正后再试。
+
+#### 2.2 路由器上升级（不保留配置）
+
+跨大版本内核、网络脚本和 uci 结构都可能变，**不要保留旧版本配置**。
+
+1. **先备份**（留作手工重设的对照，不要整体回灌）：
+   ```bash
+   sysupgrade -b /tmp/cfg-backup.tar.gz     # 传回电脑留存
+   uci export > /tmp/uci-all.txt            # 纯文本配置，便于逐项对照
+   ```
+   记下 Wi-Fi SSID/密码、静态 IP、端口转发、DHCP 静态租约、DDNS、防火墙规则等。
+2. **保留旧固件**：当前能用的 25.x 那版 `…sysupgrade.bin` 留在电脑上，便于回退。
+3. **刷入 26.x**（与 24.10 → 25.12 相同）：
+   - **推荐 U-Boot WebUI**：按住 RESET 通电 10–15 秒进入，电脑设 `192.168.1.100`，访问 `http://192.168.1.1`，上传 26.x 的 `…sl_3000-emmc-squashfs-sysupgrade.bin`（**不要重刷 GPT**）
+   - 或系统内不保留配置刷：`sysupgrade -n /tmp/…26.x…sysupgrade.bin`
+4. **刷完是全新系统**：按备份清单手工重设配置（`network.lan.ip6ifaceid=eui64` 由 uci-defaults 自动设好，不用管）。
+5. **验证**：同「[刷后验证](#刷后验证)」一节。
+6. **回退**：升级不顺利时，用 U-Boot WebUI 刷回保留的 25.x 固件（不保留配置）即可恢复。
+
+### 3. 升级通用原则
+
+- 升级全程只写 eMMC 的 `kernel`、`rootfs` 分区；**不动** GPT 分区表、U-Boot、NOR `BL2`/`FIP`/`Factory`、eMMC `storage`。
+- 任何时候都先备份配置 + 留一份旧固件。
+- 跨大版本/跨来源切换：**不保留配置**（`-n` 或 U-Boot WebUI）。
+- 同分支小升级：保留配置即可；有异常再 `-n` 重刷。
 
 ---
 
