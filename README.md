@@ -1,6 +1,6 @@
 # SL-3000 · ImmortalWrt 固件构建仓库
 
-为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt** 固件（eMMC + U-Boot 布局，`sl_3000-emmc`）：基于上游**最新正式版 tag**（当前 `v25.12.2`，内核 6.12），每天定时检查，上游发布新正式 tag 就自动构建；也支持本地构建（Linux / WSL2 / Docker）。
+为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt** 固件（eMMC + U-Boot 布局，`sl_3000-emmc`）：基于 **[上游最新正式版 tag](https://github.com/immortalwrt/immortalwrt/tags)**，每天定时检查，上游发布新正式 tag 就自动构建；也支持本地构建（Linux / WSL2 / Docker）。
 
 ## 完整说明文档（GitHub Wiki）
 
