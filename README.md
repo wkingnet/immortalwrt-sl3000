@@ -473,9 +473,11 @@ sudo apt-get install -y build-essential clang flex bison g++ gawk \
 mkdir -p ~/sl3000 && cd ~/sl3000
 git clone https://github.com/wkingnet/immortalwrt-sl3000.git .
 
-# 3. 克隆 ImmortalWrt 25.12 最新正式版 tag 的源码到 ~/sl3000/openwrt（自动取上游当前最新 v25.12.x）
+# 3. 克隆 ImmortalWrt 最新正式版 tag 的源码到 ~/sl3000/openwrt
+#    自动取上游任何 vX.Y.Z 正式版里的最新一个（如 v25.12.6、v26.1.0；不含 rc/beta）
 TAG=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
-  | sed -nE 's#.*refs/tags/(v25\.12\.[0-9]+)$#\1#p' | sort -V | tail -n1)
+  | sed -nE 's#.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n1)
+[ -n "$TAG" ] || { echo "未找到 vX.Y.Z 正式版 tag"; exit 1; }
 echo "使用 ImmortalWrt tag: $TAG"
 git clone -b "$TAG" --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
 
@@ -501,6 +503,8 @@ make -j$(nproc) V=s
 
 > 目录约定：本仓库根目录是 `~/sl3000`，ImmortalWrt 源码放在其下的 `openwrt/` 子目录，所以命令里用 `../patch`、`../diy`、`../configs` 回到仓库根目录。
 > 如果仓库放在了别的位置（例如 `~/sl3000/repo`），把命令里的 `../patch` 等改成 `../repo/patch` 即可；没克隆本仓库直接执行第 4 步会报 `../patch/apply-sl3000.sh: No such file or directory`。
+>
+> 第 3 步会取上游**所有 `vX.Y.Z` 正式版 tag 中最新的一个**（例如 `v26.1.0` 比 `v25.12.6` 新）。如果自动取到的是新的大版本（如 26.x），`patch/apply-sl3000.sh` 的补丁锚点可能失效（脚本会打印 `[WARN]`），需先按「[固件升级 → 大版本升级](#2-大版本升级25x--26x)」核对；想固定某条版本线则手动指定 `git clone -b v25.12.6 …`。
 
 产物：
 
@@ -575,9 +579,10 @@ apt-get update && apt-get install -y build-essential clang flex bison g++ gawk \
   rsync swig unzip zlib1g-dev file wget curl qemu-utils upx-ucl libelf-dev
 
 mkdir -p ~/sl3000 && cd ~/sl3000
-# 取上游当前最新 25.12 正式版 tag
+# 取上游最新正式版 tag（任何 vX.Y.Z，如 v25.12.6 / v26.1.0，不含 rc/beta）
 TAG=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
-  | sed -nE 's#.*refs/tags/(v25\.12\.[0-9]+)$#\1#p' | sort -V | tail -n1)
+  | sed -nE 's#.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n1)
+[ -n "$TAG" ] || { echo "未找到 vX.Y.Z 正式版 tag"; exit 1; }
 git clone -b "$TAG" --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
 cd openwrt
 bash /repo/patch/apply-sl3000.sh .
