@@ -83,7 +83,7 @@
 > 适用于所有基于同一布局的 SL-3000 eMMC 主线固件（包括本仓库）。
 >
 > 本固件针对的是**已经刷好 U-Boot 和 eMMC GPT** 的 SL-3000（"玩数码的阿三"方案 / bydd GPT）。
-> 如果你的机器还是原厂系统，请先完成 U-Boot 和 GPT 的刷入（见第 4 节），再刷本固件。
+> 如果你的机器还是原厂系统，请先完成 U-Boot 和 GPT 的刷入（见第 4 节；详细步骤见 [刷机步骤 → 方式 0](#方式-0从原厂固件开始首次刷机先刷-uboot--emmc-gpt)），再刷本固件。
 
 ### 1. 硬件前提（逐项核对）
 
@@ -170,6 +170,50 @@ cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
 > workflow 基于上游 25.12 版本线**最新的正式 tag** 构建（`.github/workflows/build.yml` 的 `env.IMMORTALWRT_REF: v25.12.2` 只用来确定跟踪的版本线，不是锁定构建版本），当前产物即为
 > `immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`；上游发布 `v25.12.3` 后自动变成 `immortalwrt-25.12.3-…`。
 > 下面命令里的文件名只是示例，请以实际下载到的为准。
+
+### 方式 0：从原厂固件开始（首次刷机：先刷 U-Boot + eMMC GPT）
+
+适用：机器还是**原厂固件**，没有刷过 U-Boot 和 eMMC GPT。已经刷好 U-Boot + GPT 的机器跳过本节，直接看方式 A。
+
+> ⚠️ 本节是社区方案（"玩数码的阿三" / bydd GPT 流程）的步骤整理，涉及的 `nl_wr8103-sysbackup-ssh.bin`、`spinor_fip_by.bin`、`mmcblk0_GPT_bydd.bin` 等文件由社区分享，**本仓库不提供**（获取方式见「[参考与致谢](#参考与致谢)」里的恩山帖 / 视频教程）。
+> 刷 U-Boot / GPT 有变砖风险，请自备 **USB-TTL 串口**（115200 8N1，出厂已焊针脚）以便救砖，风险自负。
+
+**需要准备的文件**
+
+| 文件 | 作用 |
+| --- | --- |
+| `nl_wr8103-sysbackup-ssh.bin`（或同类开 SSH 的原厂配置备份） | 在原厂后台「恢复配置」导入，重启后开启 SSH（Dropbear） |
+| `spinor_fip_by.bin` | U-Boot，写入 SPI-NOR 的 `FIP` 分区 |
+| `mmcblk0_GPT_bydd.bin` | eMMC GPT 分区表（`kernel` / `rootfs` / `storage` 布局，见[刷机前提](#刷机前提)） |
+| `immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin` | 本仓库构建的固件 |
+
+**步骤**
+
+1. **原厂下开启 SSH**：进原厂后台（地址以机身标签/实际为准，常见 `192.168.211.1` 或 `192.168.1.1`）→「管理 → 备份/升级」→ 恢复配置 → 上传 `nl_wr8103-sysbackup-ssh.bin`，设备自动重启。之后即可 `ssh root@<原厂IP>` 登录（口令/密钥按教程说明）。
+2. **先备份**（拿到 SSH 后立刻做）：记下 `cat /proc/mtd`、`cat /proc/partitions`、`fdisk -l /dev/mmcblk0`，并把 NOR 各分区（至少 `BL2`、`Factory`、`FIP`、`Product`、`Custom`）以及 eMMC 关键区域（`boot0`、`boot1`、首尾各 1 MiB 的 GPT）回传到电脑保存。
+   ```bash
+   cat /proc/mtd                    # 确认 BL2 / Factory / FIP / firmware / Product / Custom 的实际编号
+   dd if=/dev/mtdX of=/tmp/Factory.bin   # X 按上面的输出填写；每个保护分区都备份一份
+   ```
+3. **写 U-Boot 到 NOR 的 `FIP` 分区**：
+   ```bash
+   scp spinor_fip_by.bin root@<原厂IP>:/tmp/
+   ssh root@<原厂IP>
+   mtd write /tmp/spinor_fip_by.bin FIP      # 分区名必须是大写 FIP
+   md5sum /dev/mtdX                          # X = /proc/mtd 里 FIP 的编号，核对与电脑上文件一致
+   ```
+   只写 `FIP`，**不要动** `BL2`、`Factory`、`Product`、`Custom`。
+4. **进入 U-Boot WebUI**：路由器断电，网线插 **LAN 口**；电脑网卡设固定 IP `192.168.1.100` / 掩码 `255.255.255.0`；**按住 RESET 键不放、通电，保持约 10–15 秒后松开**；浏览器打开 `http://192.168.1.1`。
+5. **刷 eMMC GPT**：在 U-Boot WebUI 里选择 `mmcblk0_GPT_bydd.bin` 写入分区表，按页面提示等待完成。之后核对分区布局应为：`kernel` 起始 `8192` / `65536` 扇区，`rootfs` `73728` / `4096000` 扇区，`storage` 起始 `4169728`。
+6. **刷本仓库固件**：GPT 刷好后重新按第 4 步进入 U-Boot WebUI，上传 `immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin` 开始刷机。
+7. **进入系统**：等待约 1–2 分钟自动重启；把电脑网卡改回自动获取 IP，浏览器打开 `http://192.168.1.1` 进入 LuCI 设置密码，再按「[刷后验证](#刷后验证)」核对无线、分区和 IPv6 后缀。
+
+**注意**
+
+- 顺序是**先 GPT、后固件**；GPT 只需刷一次，之后升级固件**不要再刷 GPT**（直接看方式 A / B）
+- 原厂固件下 eMMC 通常只有单个大分区，写入 bydd GPT 会重新分区，原厂 eMMC 上的数据不保留
+- 刷 U-Boot / GPT 期间**不能断电**；失败用 USB-TTL 串口（115200 8N1）救砖
+- 另有一种保留原厂引导、把 ImmortalWrt 写入 NOR `firmware` 分区的社区玩法（见参考里的 Sonui 笔记），与本仓库的 eMMC + U-Boot 方案不同，不要混用
 
 ### 方式 A：U-Boot WebUI（推荐，跨版本切换最稳）
 
