@@ -238,7 +238,7 @@ sha256sum nl_wr8103-sysbackup-ssh.bin spinor_fip_by.bin mmcblk0_GPT_bydd.bin
 - 原厂固件下 eMMC 通常只有单个大分区，写入随附 GPT 会重新分区，原厂 eMMC 上的数据不保留
 - 刷 U-Boot / GPT 期间**不能断电**；失败用 USB-TTL 串口（115200 8N1）救砖
 - `spinor_fip_by.bin` 写入的是 NOR 的 `FIP`（`mtd write … FIP`，大写）；不要写到 NOR 的 `firmware` 或 eMMC 分区
-- 随附 GPT 里的 `u-boot-env`、`factory`、`fip` 分区本固件不会去改；NOR 的 `Factory` 校准区仍是无线 EEPROM 的唯一来源，不要擦除
+- 随附 GPT 只有 `kernel`、`rootfs`、`storage` 三个分区；NOR 的 `Factory` 校准区仍是无线 EEPROM 的唯一来源，不要擦除
 - 另有一种保留原厂引导、把 ImmortalWrt 写入 NOR `firmware` 分区的社区玩法（见参考里的 Sonui 笔记），与本仓库的 eMMC + U-Boot 方案不同，不要混用
 
 ### 方式 A：U-Boot WebUI（推荐，跨版本切换最稳）
