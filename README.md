@@ -32,7 +32,7 @@
 | --- | --- |
 | 目标设备 | `sl_3000-emmc`（SL-3000 eMMC，U-Boot + GPT 布局） |
 | 系统 | ImmortalWrt 25.12（`openwrt-25.12`，内核 6.12） |
-| 存储布局 | eMMC GPT：`kernel` 32M @4M、`rootfs` 2G @36M、`storage` ~113G @2036M（bydd GPT） |
+| 存储布局 | eMMC GPT：`kernel` 32M @4M、`rootfs` 2G @36M、`storage` @2036M 起（大小不限；bydd GPT 为剩余全部 ~113G） |
 | 无线驱动 | `kmod-mt7915e` + `kmod-mt7981-firmware` + `mt7981-wo-firmware`（MT7981B + MT7976CN，2.4G/5G） |
 | 无线校准（EEPROM） | 读取**本机 SPI-NOR 的 Factory 分区**（`0x180000` 起 `0x1000` 字节，`nvmem` cell `eeprom_factory_0`），**镜像里不含任何人的校准文件** |
 | MAC 地址 | 取自 NOR Factory `0x04`：2.4G=`0x04`、5G=`0x04+1`、LAN(gmac0)=`0x04-1`、WAN=`0x04-2` |
@@ -74,7 +74,7 @@
 
 ## 刷机前提
 
-> 本固件仅适用于 **SL-3000 eMMC**（设备标识 `sl,3000-emmc`），且**硬件与分区布局必须与下面表格完全一致**。
+> 本固件仅适用于 **SL-3000 eMMC**（设备标识 `sl,3000-emmc`），且**硬件与分区布局必须与下面表格一致**（`kernel`/`rootfs` 起始扇区与大小完全一致，`storage` 只需起始扇区一致）。
 > 原因：无线驱动靠本机 SPI-NOR 的 `Factory` 校准区工作，系统启动/升级靠 eMMC GPT 的分区名和位置工作——
 > 分区对不上，轻则刷完**没有无线**（读不到校准 EEPROM），重则起不来或 sysupgrade 失败。
 >
@@ -96,31 +96,37 @@
 | U-Boot | NOR `FIP` 分区已刷 U-Boot，可进 WebUI（`192.168.1.1`） | 按住 RESET 通电 10–15 秒，电脑设 `192.168.1.100` 能打开页面 |
 | 其他 | 不要重刷分区表（GPT）；不要动 NOR 的 `BL2` / `FIP` / `Factory` 分区 | — |
 
-### 2. eMMC GPT 分区（必须完全一致）
+### 2. eMMC GPT 分区（kernel/rootfs 必须完全一致，storage 只需起始扇区一致）
 
 | 设备 | GPT 分区名（PARTLABEL） | 起始扇区 | 扇区数 | 大小 | 起始偏移 |
 | --- | --- | --- | --- | --- | --- |
 | `mmcblk0p1` | `kernel` | `8192` | `65536` | 32 MiB | 4 MiB |
 | `mmcblk0p2` | `rootfs` | `73728` | `4096000` | 2000 MiB | 36 MiB |
-| `mmcblk0p3` | `storage` | `4169728` | 剩余全部 | ~113 GiB | 2036 MiB |
+| `mmcblk0p3` | `storage` | `4169728` | 不限 | 不限（bydd GPT 为剩余全部 ~113 GiB） | 2036 MiB |
+
+判断标准：
+
+- `kernel`、`rootfs`：**起始扇区和扇区数都必须完全一致**（`8192`/`65536`、`73728`/`4096000`）
+- `storage`：只需保证**起始扇区 `4169728`**，大小不限（bydd GPT 默认为剩余全部；自行调整过大小也可以，只要不和其他分区重叠）
 
 核对命令（在当前系统 SSH 里执行，任一即可）：
 
 ```bash
 ls -l /dev/disk/by-partlabel/    # 应有 kernel  rootfs  storage
-cat /proc/partitions             # mmcblk0p1/p2/p3 的块数分别为 65536、4096000、...
+cat /proc/partitions             # mmcblk0p1/p2 的块数应为 65536、4096000；p3 大小不限
 for p in 1 2 3; do
   echo "p$p start=$(cat /sys/block/mmcblk0/mmcblk0p$p/start) size=$(cat /sys/block/mmcblk0/mmcblk0p$p/size)"
 done
 # 期望：
 #   p1 start=8192    size=65536
 #   p2 start=73728   size=4096000
-#   p3 start=4169728 size=<剩余>
+#   p3 start=4169728 size=<任意，不要求等于剩余全部>
 cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
 ```
 
 注意事项：
 
+- **必须一致的项**：`kernel`、`rootfs` 的起始扇区和扇区数要完全一致；`storage` 只需起始扇区为 `4169728`（大小不限）
 - **系统升级只定位并更新 `kernel`、`rootfs` 两个分区**；不格式化、不挂载 `storage`，也不改动其中已有的旧数据
 - 本仓库**不提供也不写入** BL2、FIP、GPT、U-Boot；已有 GPT 就**不要重刷分区表**
 - 分区名必须就叫 `kernel` / `rootfs` / `storage`：`platform.sh` 的 `CI_KERNPART="kernel"`、`CI_ROOTPART="rootfs"` 与 `emmc_do_upgrade` 都按 GPT 分区名查找设备
