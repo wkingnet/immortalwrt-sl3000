@@ -117,9 +117,20 @@ jobs:
       - name: 收集固件
         run: |
           cd openwrt
+          # 读取 ImmortalWrt 版本号（include/version.mk 里 VERSION_NUMBER 的默认值，如 25.12-SNAPSHOT / 25.12.2）
+          VER=$(sed -nE 's/^VERSION_NUMBER:=.*,([^,)]+)\)$/\1/p' include/version.mk | head -1)
+          [ -n "$VER" ] || VER=SNAPSHOT
+          echo "ImmortalWrt 版本号: $VER"
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp bin/targets/mediatek/filogic/*sl_3000-emmc*sysupgrade.bin "$GITHUB_WORKSPACE/out/"
-          cp bin/targets/mediatek/filogic/*sl_3000-emmc*sha256sums "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+          for f in bin/targets/mediatek/filogic/*sl_3000-emmc*squashfs-sysupgrade.bin \
+                   bin/targets/mediatek/filogic/*sl_3000-emmc*initramfs-kernel.bin; do
+            [ -f "$f" ] || continue
+            base=$(basename "$f")
+            # 在 immortalwrt- 后插入版本号：
+            # immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+            new="${base/immortalwrt-/immortalwrt-${VER}-}"
+            cp "$f" "$GITHUB_WORKSPACE/out/$new"
+          done
           (cd "$GITHUB_WORKSPACE/out" && sha256sum *.bin > sha256sums.txt)
           ls -la "$GITHUB_WORKSPACE/out/"
 
@@ -145,6 +156,6 @@ jobs:
           默认设置：network.lan.ip6ifaceid=eui64（LAN IPv6 后缀按 MAC 生成）
           无线：EEPROM 读取本机 SPI-NOR Factory 分区，mt7981-wo-firmware 已内置
 
-          刷机：U-Boot WebUI 刷入 *sl_3000-emmc-squashfs-sysupgrade.bin 即可（不保留旧配置）。" \
+          刷机：U-Boot WebUI 刷入 immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin 即可（不保留旧配置）。" \
             --latest
           echo "Release $TAG 已发布"

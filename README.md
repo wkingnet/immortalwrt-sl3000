@@ -164,7 +164,13 @@ cat /proc/cmdline                # 应包含 root=PARTLABEL=rootfs rootwait
 
 ## 刷机步骤
 
-产物文件名：`immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
+产物文件名：`immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
+
+> GitHub Actions 构建在「收集固件」时会自动把 ImmortalWrt 版本号插入文件名前缀：
+> 当前 `openwrt-25.12` 分支的快照版本是 `25.12-SNAPSHOT`，产物即为
+> `immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`；
+> 以后官方正式发版时会变成具体版本号（如 `immortalwrt-25.12.2-…`）。
+> 下面命令里的文件名只是示例，请以实际下载到的为准。
 
 ### 方式 A：U-Boot WebUI（推荐，跨版本切换最稳）
 
@@ -187,9 +193,9 @@ grep -q 'sl,3000' /lib/upgrade/platform.sh && echo OK || echo "请用 U-Boot Web
 输出 `OK` 时：
 
 ```bash
-scp immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
+scp immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
 ssh root@192.168.1.1
-sysupgrade -n /tmp/immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+sysupgrade -n /tmp/immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
 ```
 
 - `-n` = 不保留配置（跨版本推荐；同版本小升级可去掉 `-n` 保留配置）
@@ -239,7 +245,7 @@ LuCI 里对应位置：
 workflow 每次运行都是重新 `git clone -b openwrt-25.12` + `./scripts/feeds update -a`，所以**重新跑一遍就能拿到上游最新提交和最新软件包版本**：
 
 - 仓库 **Actions** → `Build SL-3000 ImmortalWrt 25.12` → **Run workflow**（或 push 任意非 README 改动触发）
-- 约 1–2 小时完成后，在 **Releases**（`v25.12-日期-时间`）或 Actions 的 **Artifacts** 下载新的 `immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
+- 约 1–2 小时完成后，在 **Releases**（`v25.12-日期-时间`）或 Actions 的 **Artifacts** 下载新的 `immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin`
 - 下载后校验：`sha256sum -c sha256sums`
 - 如果这次升级要增删软件包/默认配置：改 `configs/sl3000-emmc.config` 或 `diy/files/` 后 push，再构建
 
@@ -252,9 +258,9 @@ workflow 每次运行都是重新 `git clone -b openwrt-25.12` + `./scripts/feed
 **方式 2：SSH**
 
 ```bash
-scp immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
+scp immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin root@192.168.1.1:/tmp/
 ssh root@192.168.1.1
-sysupgrade /tmp/immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+sysupgrade /tmp/immortalwrt-25.12-SNAPSHOT-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
 ```
 
 刷写期间 SSH 会断开，等设备自动重启（1–2 分钟）后重新连接即可。
@@ -345,7 +351,7 @@ ImmortalWrt 出大版本会新开分支（如 `openwrt-26.xx`，以官方分支�
 | 8 | 缓存 `dl/` | `actions/cache@v4`，重复构建不必重新下载数百 MB 源码包 |
 | 9 | 下载源码包 | `make download`，失败自动降级单线程重试最多 3 轮 |
 | 10 | 编译固件 | `make -j$(nproc) V=s`，失败降级 `-j1` 续编 |
-| 11 | 收集固件 | 取 `*sl_3000-emmc*sysupgrade.bin` + `sha256sums.txt` 到 `out/` |
+| 11 | 收集固件 | 取 `*sl_3000-emmc*squashfs-sysupgrade.bin` 与 `*initramfs-kernel.bin`，在文件名中插入 ImmortalWrt 版本号（`immortalwrt-<版本号>-mediatek-filogic-…`，如 `immortalwrt-25.12-SNAPSHOT-…`），生成 `sha256sums.txt` 到 `out/` |
 | 12 | 上传 Artifact | `actions/upload-artifact@v4`，名字 `sl3000-immortalwrt-25.12` |
 | 13 | 发布 Release | `gh release create v25.12-<日期时间> … --latest` |
 
@@ -408,6 +414,14 @@ make -j$(nproc) V=s
 bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
 bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-sl_3000-emmc-initramfs-kernel.bin
 ```
+
+> 本地编译产物保持 OpenWrt 默认命名（不含版本号前缀）；GitHub Actions 的「收集固件」步骤才会在文件名中插入版本号（`immortalwrt-<版本号>-mediatek-filogic-sl_3000-emmc-…`）。
+> 本地想统一命名的话，自己 `cp` 改名即可，例如：
+> ```bash
+> VER=$(sed -nE 's/^VERSION_NUMBER:=.*,([^,)]+)\)$/\1/p' include/version.mk | head -1)
+> cp bin/targets/mediatek/filogic/immortalwrt-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin \
+>    bin/targets/mediatek/filogic/immortalwrt-${VER}-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
+> ```
 
 > 编译中断（断电、被关终端、某包失败重试后）直接重新执行 `make -j$(nproc) V=s` 即可从断点续编，已完成的包不会重编。
 
