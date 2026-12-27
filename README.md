@@ -49,3 +49,9 @@
 ## 免责声明
 
 本仓库为个人自用固件构建脚本，按现状提供。刷机有风险（变砖、数据丢失），请自行先备份原厂 SPI-NOR / Factory 分区并确认自己的硬件版本；因使用本仓库造成的一切后果由使用者自行承担。
+
+## 许可证
+
+- 本仓库的脚本、补丁、配置与文档采用 **GNU General Public License v2.0（GPL-2.0）**，全文见 [LICENSE](LICENSE)，与上游 OpenWrt / ImmortalWrt（GPL-2.0）保持一致。
+- 构建出的固件包含 Linux 内核、U-Boot、ImmortalWrt 等开源组件，各组件遵循其各自的许可证；构建来源为公开的 ImmortalWrt 源码 tag 加本仓库的脚本与补丁。
+- `原厂固件刷机/` 下的二进制文件（`nl_wr8103-sysbackup-ssh.bin`、`spinor_fip_by.bin`、`mmcblk0_GPT_bydd.bin`）来自社区分享，仅用于 SL-3000 硬件刷机/恢复，不属于本仓库原创代码，版权归原权利人，不在上述 GPL-2.0 授权范围内。
