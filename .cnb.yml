@@ -1,222 +1,268 @@
-name: Build SL-3000 ImmortalWrt 25.12
+# cnb.cool（云原生构建）配置：构建 SL-3000 eMMC 的 ImmortalWrt 固件
+# 功能对应 .github/workflows/build.yml：
+#   - push 到 main / 手动触发（web_trigger）：取上游最新正式 tag（任意 vX.Y.Z）构建
+#   - 定时任务（北京时间每天 10:00）：上游有未发布过的新正式 tag 才构建，已发布过则跳过
+#   - 编译完成后在本仓库创建 CNB Release 并上传固件附件
+# 注意：CNB 的语法与 GitHub Actions 不同，本文件按 CNB 的 .cnb.yml 语法编写。
 
-on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: 'ImmortalWrt 源码 tag（留空 = 自动取上游任意版本线最新正式 tag，如 v25.12.2 / v26.1.0）'
-        required: false
-        default: ''
-        type: string
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'README.md'
-  # 每天 UTC 02:00（北京时间 10:00）检查上游是否发布了新的正式 tag（任意 vX.Y.Z，如 25.12.x / 26.x.y），
-  # 有且尚未发布过本仓库 Release 时自动构建
-  schedule:
-    - cron: '0 2 * * *'
+main:
+  # push 事件（main 分支）与 web_trigger 手动触发：总是用上游最新正式 tag 构建
+  push: &sl3000-build
+    - name: sl3000-immortalwrt-build
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 12                # 内存 = 12 × 2 GiB = 24 GiB
+      docker:
+        image: ubuntu:24.04
+        volumes:
+          - /root/.cache/cnb-sl3000-dl:copy-on-write   # 缓存 openwrt/dl 源码包（当前构建节点有效）
+      env:
+        TZ: Asia/Shanghai
+        # 上游 tag 查询失败时的兜底值；正常总是取上游最新正式 tag
+        IMMORTALWRT_REF: v25.12.2
+      stages:
+        - name: 安装编译依赖
+          timeout: 30m
+          script: |
+            set -eu
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y build-essential clang flex bison g++ gawk \
+              gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+              python3 python3-setuptools rsync swig unzip zlib1g-dev file wget curl \
+              qemu-utils upx-ucl libelf-dev jq ca-certificates
 
-permissions:
-  contents: write
+        - name: 解析 ImmortalWrt 源码 tag
+          timeout: 10m
+          script: |
+            set -eu
+            latest_tag=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
+              | sed -nE 's#.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n1 || true)
+            [ -n "$latest_tag" ] || latest_tag="$IMMORTALWRT_REF"
+            echo "上游最新正式 tag: $latest_tag（兜底: $IMMORTALWRT_REF）"
+            should_build=true
+            if [ "${CNB_IS_CRONEVENT:-}" = "true" ]; then
+              ver="${latest_tag#v}"
+              api="${CNB_API_ENDPOINT:-https://api.cnb.cool}"; api="${api%/}"
+              released=$(curl -sS --max-time 30 \
+                -H "Accept: application/vnd.cnb.api+json" \
+                -H "Authorization: Bearer ${CNB_TOKEN:-}" \
+                "${api}/${CNB_REPO_SLUG}/-/releases?page_size=100" 2>/dev/null || true)
+              count=$(printf '%s' "$released" | jq -r --arg p "v${ver}-" \
+                '[.[] | select((.tag_name // "") | startswith($p))] | length' 2>/dev/null || echo 0)
+              if [ "${count:-0}" -gt 0 ]; then
+                should_build=false
+                echo "CNB 上已发布过 ${ver} 的 Release，跳过构建"
+              else
+                echo "发现未发布过的新正式版 ${ver}，开始构建"
+              fi
+            fi
+            echo "事件: ${CNB_EVENT:-unknown} | 使用 tag: $latest_tag | 是否构建: $should_build"
+            echo "##[set-output ref=$latest_tag]"
+            echo "##[set-output should_build=$should_build]"
+          exports:
+            ref: BUILD_REF
+            should_build: SHOULD_BUILD
 
-concurrency:
-  group: build-sl3000
-  cancel-in-progress: false
+        - name: 克隆源码并应用 SL-3000 设备支持
+          if: |
+            [ "$SHOULD_BUILD" = "true" ]
+          timeout: 30m
+          script: |
+            set -eu
+            git clone -b "$BUILD_REF" --depth 1 https://github.com/immortalwrt/immortalwrt.git openwrt
+            cd openwrt
+            echo "源码 tag: $BUILD_REF"
+            git log -1 --format='%h %ci %s'
+            rm -f dl 2>/dev/null || true
+            rmdir dl 2>/dev/null || true
+            ln -sfn /root/.cache/cnb-sl3000-dl dl
+            mkdir -p dl
+            bash "$CNB_BUILD_WORKSPACE/patch/apply-sl3000.sh" .
+            mkdir -p files
+            cp -r "$CNB_BUILD_WORKSPACE/diy/files/." files/
+            chmod 0755 files/etc/uci-defaults/* 2>/dev/null || true
+            echo "=== files/ 内容 ==="
+            find files -type f -exec ls -l {} \;
 
-env:
-  TZ: Asia/Shanghai
-  REPO_SLUG: sl3000-immortalwrt-25.12
-  # 兜底/默认 tag：正常构建总是取上游任意版本线最新的 vX.Y.Z 正式 tag（如 v25.12.6 / v26.1.0），
-  # 只有查询上游失败时才回退到这个值。想手动固定某个版本时，可改这里（或 Run workflow 时填 ref）。
-  IMMORTALWRT_REF: v25.12.2
+        - name: 更新 feeds
+          if: |
+            [ "$SHOULD_BUILD" = "true" ]
+          timeout: 40m
+          script: |
+            set -eu
+            cd openwrt
+            ./scripts/feeds update -a
+            ./scripts/feeds install -a
 
-jobs:
-  # 先解析要构建的源码 tag：push / 手动触发总是构建；定时触发只在出现新正式版时才构建
-  resolve:
-    runs-on: ubuntu-24.04
-    outputs:
-      ref: ${{ steps.resolve.outputs.ref }}
-      should_build: ${{ steps.resolve.outputs.should_build }}
-    steps:
-      - name: 解析 ImmortalWrt 源码 tag
-        id: resolve
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_REF: ${{ github.event.inputs.ref }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # 自动检测：上游所有 vX.Y.Z 正式 tag 里版本号最大的一个（不限版本线，如 25.12.x、26.x.y；不含 rc/beta）
-          latest_tag=$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git \
-            | sed -nE 's#.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -n1 || true)
-          latest_tag=${latest_tag:-$IMMORTALWRT_REF}
-          echo "上游最新正式 tag: $latest_tag（兜底值: $IMMORTALWRT_REF）"
+        - name: 生成 .config
+          if: |
+            [ "$SHOULD_BUILD" = "true" ]
+          timeout: 20m
+          script: |
+            set -eu
+            cd openwrt
+            cp "$CNB_BUILD_WORKSPACE/configs/sl3000-emmc.config" .config
+            make defconfig
+            echo "=== 关键配置检查 ==="
+            grep -E 'DEVICE_sl_3000-emmc|luci-theme-argon|luci-app-wol|etherwake' .config || true
+            grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_sl_3000-emmc=y' .config
+            grep -q '^CONFIG_PACKAGE_luci-theme-argon=y' .config
+            grep -q '^CONFIG_PACKAGE_luci-app-wol=y' .config
+            grep -q '^CONFIG_PACKAGE_etherwake=y' .config
 
-          if [ -n "$INPUT_REF" ]; then
-            ref="$INPUT_REF"; should_build=true; reason="手动指定 ref"
-          elif [ "$EVENT_NAME" = "schedule" ]; then
-            ver="${latest_tag#v}"
-            released=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' 2>/dev/null || true)
-            if [ "$(printf '%s\n' "$released" | grep -c "^v${ver}-")" -gt 0 ]; then
-              ref="$latest_tag"; should_build=false; reason="已发布过 ${ver}，跳过"
+        - name: 下载源码包
+          if: |
+            [ "$SHOULD_BUILD" = "true" ]
+          timeout: 2h
+          script: |
+            set -eu
+            cd openwrt
+            for attempt in 1 2 3; do
+              echo "=== make download 第 $attempt 轮 ==="
+              if make download -j$(nproc) V=s; then
+                echo "依赖下载完成（第 $attempt 轮）"
+                break
+              fi
+              if make download -j1 V=s; then
+                echo "依赖下载完成（第 $attempt 轮，单线程降级）"
+                break
+              fi
+              echo "第 $attempt 轮仍有失败，稍后重试..."
+              sleep 30
+            done
+            # 三轮后仍有失败则明确报错，避免带着残缺的 dl/ 进入编译
+            make download -j1 V=s
+
+        - name: 编译固件
+          if: |
+            [ "$SHOULD_BUILD" = "true" ]
+          timeout: 8h
+          script: |
+            set -eu
+            cd openwrt
+            JOBS=$(( $(nproc) / 2 ))
+            [ "$JOBS" -ge 1 ] || JOBS=1
+            echo "并行编译: -j$JOBS（nproc=$(nproc)）"
+            make -j$JOBS V=s || { echo "=== 并行编译失败，降级单线程续编 ==="; make -j1 V=s; }
+
+        - name: 收集固件
+          if: |
+            [ "$SHOULD_BUILD" = "true" ]
+          timeout: 15m
+          script: |
+            set -eu
+            cd openwrt
+            # 读取 ImmortalWrt 版本号（include/version.mk 里 VERSION_NUMBER 的默认值）
+            VER=$(sed -nE 's/^VERSION_NUMBER:=.*,([^,)]+)\)$/\1/p' include/version.mk | head -1)
+            [ -n "$VER" ] || VER=SNAPSHOT
+            echo "ImmortalWrt 版本号: $VER"
+            REL_TAG="v${VER}-$(date +%Y.%m.%d-%H%M)"
+            mkdir -p "$CNB_BUILD_WORKSPACE/out"
+            for f in bin/targets/mediatek/filogic/*sl_3000-emmc*squashfs-sysupgrade.bin \
+                     bin/targets/mediatek/filogic/*sl_3000-emmc*initramfs-kernel.bin; do
+              [ -f "$f" ] || continue
+              base=$(basename "$f")
+              new=$(printf '%s' "$base" | sed "s/^immortalwrt-/immortalwrt-${VER}-/")
+              cp "$f" "$CNB_BUILD_WORKSPACE/out/$new"
+            done
+            (cd "$CNB_BUILD_WORKSPACE/out" && sha256sum *.bin > sha256sums.txt)
+            ls -la "$CNB_BUILD_WORKSPACE/out/"
+            echo "##[set-output ver=$VER]"
+            echo "##[set-output rel_tag=$REL_TAG]"
+          exports:
+            ver: IMMORTALWRT_VERSION
+            rel_tag: RELEASE_TAG
+
+        - name: 创建 CNB Release 并上传固件附件
+          if: |
+            [ "$SHOULD_BUILD" = "true" ]
+          timeout: 30m
+          script: |
+            set -eu
+            : "${CNB_TOKEN:?缺少内置环境变量 CNB_TOKEN}"
+            API="${CNB_API_ENDPOINT:-https://api.cnb.cool}"; API="${API%/}"
+            WEB="${CNB_WEB_ENDPOINT:-https://cnb.cool}"; WEB="${WEB%/}"
+            REPO="$CNB_REPO_SLUG"
+            TAG="$RELEASE_TAG"
+            VER="$IMMORTALWRT_VERSION"
+            WS="${CNB_BUILD_WORKSPACE:-/workspace}"; WS="${WS%/}"
+            OUT="$WS/out"
+            echo "发布 CNB Release: $TAG（ImmortalWrt $VER，tag $BUILD_REF）"
+
+            BODY=$(printf '%s\n' \
+              "自动构建产物（ImmortalWrt ${VER}，tag: ${BUILD_REF}，MT7981B + MT7976CN）。" \
+              "" \
+              "设备：sl_3000-emmc（eMMC，U-Boot + GPT: kernel 32M / rootfs 2G / storage）" \
+              "预装：luci-theme-argon、luci-app-wol（自动含 etherwake）" \
+              "默认设置：network.lan.ip6ifaceid=eui64（LAN IPv6 后缀按 MAC 生成）" \
+              "无线：EEPROM 读取本机 SPI-NOR Factory 分区，mt7981-wo-firmware 已内置" \
+              "" \
+              "刷机：U-Boot WebUI 刷入 immortalwrt-${VER}-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin 即可（不保留旧配置）。" \
+              "" \
+              "下载地址：${WEB}/${REPO}/-/releases/download/${TAG}/<文件名>")
+
+            cnb() {
+              m="$1"; u="$2"; o="$3"; shift 3
+              curl -sS --max-time 60 -X "$m" -o "$o" -w '%{http_code}' \
+                -H "Accept: application/vnd.cnb.api+json" \
+                -H "Authorization: Bearer $CNB_TOKEN" "$@" "$u" || echo 000
+            }
+
+            code=$(cnb GET "$API/$REPO/-/releases/tags/$TAG" "$OUT/rel.json")
+            RID=""
+            if [ "$code" = "200" ]; then
+              RID=$(jq -r '.id // empty' "$OUT/rel.json" 2>/dev/null || true)
             else
-              ref="$latest_tag"; should_build=true; reason="发现未发布过的新正式版 ${ver}"
+              jq -n --arg t "$TAG" --arg n "SL-3000 ImmortalWrt $VER $TAG" --arg b "$BODY" \
+                --arg c "${CNB_BRANCH:-main}" \
+                '{tag_name:$t,target_commitish:$c,name:$n,body:$b,draft:false,prerelease:false,make_latest:"true"}' \
+                > "$OUT/new.json"
+              code=$(cnb POST "$API/$REPO/-/releases" "$OUT/rel.json" \
+                -H 'Content-Type: application/json' --data-binary @"$OUT/new.json")
+              case "$code" in
+                200|201) ;;
+                *) echo "创建 Release 失败 HTTP $code"; cat "$OUT/rel.json"; exit 1 ;;
+              esac
+              RID=$(jq -r '.id // empty' "$OUT/rel.json")
             fi
-          else
-            # push / 手动 Run workflow：总是构建上游最新正式 tag（任意版本线最新的 vX.Y.Z）
-            ref="$latest_tag"; should_build=true; reason="push / 手动触发"
-          fi
-          echo "事件: $EVENT_NAME | 使用 tag: $ref | 是否构建: $should_build（$reason）"
-          {
-            echo "ref=$ref"
-            echo "should_build=$should_build"
-          } >> "$GITHUB_OUTPUT"
+            [ -n "$RID" ] || { echo "响应里没有 Release id"; cat "$OUT/rel.json" 2>/dev/null || true; exit 1; }
+            echo "CNB Release id: $RID"
 
-  build:
-    needs: resolve
-    if: needs.resolve.outputs.should_build == 'true'
-    # 公开仓库的 runner 是 4 vCPU / 16 GB / 14 GB 空闲磁盘；私有仓库只有 2 vCPU，会更慢
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    steps:
-      - name: 检出本仓库
-        uses: actions/checkout@v4
+            upload() {
+              f="$1"; a="$2"; s=$(wc -c < "$f" | tr -d ' ')
+              jq -n --arg a "$a" --argjson s "$s" '{asset_name:$a,size:$s,overwrite:true,ttl:0}' > "$OUT/req.json"
+              code=$(cnb POST "$API/$REPO/-/releases/$RID/asset-upload-url" "$OUT/up.json" \
+                -H 'Content-Type: application/json' --data-binary @"$OUT/req.json")
+              case "$code" in
+                200|201) ;;
+                *) echo "获取上传地址失败 HTTP $code ($a)"; cat "$OUT/up.json"; return 1 ;;
+              esac
+              up=$(jq -r '.upload_url // empty' "$OUT/up.json")
+              ver_url=$(jq -r '.verify_url // empty' "$OUT/up.json")
+              [ -n "$up" ] && [ -n "$ver_url" ] || { echo "响应里没有 upload_url / verify_url"; return 1; }
+              code=$(curl -sS -X PUT -o /dev/null -w '%{http_code}' --max-time 1800 \
+                -H 'Content-Type: application/octet-stream' --upload-file "$f" "$up")
+              case "$code" in
+                200|201|204) ;;
+                *) echo "上传附件失败 HTTP $code ($a)"; return 1 ;;
+              esac
+              case "$ver_url" in /*) ver_url="$API$ver_url" ;; esac
+              case "$ver_url" in *\?*) ver_url="$ver_url&ttl=0" ;; *) ver_url="$ver_url?ttl=0" ;; esac
+              code=$(cnb POST "$ver_url" "$OUT/ver.json")
+              case "$code" in
+                200|201|204) echo "已上传附件 $a（$s 字节）" ;;
+                *) echo "确认附件上传失败 HTTP $code ($a)"; cat "$OUT/ver.json"; return 1 ;;
+              esac
+            }
 
-      - name: 释放磁盘空间
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
-            /usr/local/share/chromium 2>/dev/null || true
-          sudo apt-get clean
-          df -h /
+            for f in "$OUT"/*.bin "$OUT/sha256sums.txt"; do
+              [ -f "$f" ] || continue
+              upload "$f" "$(basename "$f")" || exit 1
+            done
+            echo "CNB Release 完成：${WEB}/${REPO}/-/releases/tag/${TAG}"
 
-      - name: 安装编译依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential clang flex bison g++ gawk \
-            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
-            python3-setuptools rsync swig unzip zlib1g-dev file wget curl \
-            qemu-utils upx-ucl libelf-dev
-
-      - name: 克隆 ImmortalWrt 源码（${{ needs.resolve.outputs.ref }}）
-        run: |
-          git clone -b "${{ needs.resolve.outputs.ref }}" --depth 1 \
-            https://github.com/immortalwrt/immortalwrt.git openwrt
-          cd openwrt
-          mkdir -p dl
-          echo "源码 tag: ${{ needs.resolve.outputs.ref }}"
-          echo "源码版本: $(git log -1 --format='%h %ci %s')"
-
-      - name: 应用 SL-3000 设备支持
-        run: |
-          cd openwrt
-          # 复制 DTS、注册 sl_3000 / sl_3000-emmc 设备，并改写 02_network / platform.sh
-          bash "$GITHUB_WORKSPACE/patch/apply-sl3000.sh" .
-          # 把 diy/files 并进镜像（LAN 默认 IPv6 后缀 eui64 的 uci-defaults 脚本）
-          mkdir -p files
-          cp -r "$GITHUB_WORKSPACE/diy/files/." files/
-          chmod 0755 files/etc/uci-defaults/* 2>/dev/null || true
-          echo "=== files/ 内容 ==="
-          find files -type f -exec ls -l {} \;
-
-      - name: 更新 feeds
-        run: |
-          cd openwrt
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
-
-      - name: 生成 .config
-        run: |
-          cd openwrt
-          cp "$GITHUB_WORKSPACE/configs/sl3000-emmc.config" .config
-          make defconfig
-          echo "=== 关键配置检查 ==="
-          grep -E 'DEVICE_sl_3000-emmc|luci-theme-argon|luci-app-wol|etherwake' .config || true
-          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_sl_3000-emmc=y' .config
-          grep -q '^CONFIG_PACKAGE_luci-theme-argon=y' .config
-          grep -q '^CONFIG_PACKAGE_luci-app-wol=y' .config
-          grep -q '^CONFIG_PACKAGE_etherwake=y' .config
-
-      # 缓存 dl/：tag、configs 或 patch 变化时缓存键失效，自动重新下载
-      - name: 缓存下载目录 dl
-        uses: actions/cache@v4
-        with:
-          path: openwrt/dl
-          key: dl-${{ needs.resolve.outputs.ref }}-${{ hashFiles('configs/sl3000-emmc.config', 'patch/**') }}
-          restore-keys: |
-            dl-${{ needs.resolve.outputs.ref }}-
-
-      - name: 下载源码包
-        run: |
-          cd openwrt
-          for attempt in 1 2 3; do
-            echo "=== make download 第 $attempt 轮 ==="
-            if make download -j$(nproc) V=s; then
-              echo "依赖下载完成（第 $attempt 轮）"
-              break
-            fi
-            if make download -j1 V=s; then
-              echo "依赖下载完成（第 $attempt 轮，单线程降级）"
-              break
-            fi
-            echo "第 $attempt 轮仍有失败，稍后重试..."
-            sleep 30
-          done
-          # 三轮后仍有失败则明确报错，避免带着残缺的 dl/ 进入编译
-          make download -j1 V=s
-
-      - name: 编译固件
-        run: |
-          cd openwrt
-          make -j$(nproc) V=s || (echo "=== 并行编译失败，降级单线程续编 ==="; make -j1 V=s)
-
-      - name: 收集固件
-        run: |
-          cd openwrt
-          # 读取 ImmortalWrt 版本号（include/version.mk 里 VERSION_NUMBER 的默认值：
-          # tag 构建即该正式版号，如 v25.12.2 → 25.12.2；分支构建时为 25.12-SNAPSHOT）
-          VER=$(sed -nE 's/^VERSION_NUMBER:=.*,([^,)]+)\)$/\1/p' include/version.mk | head -1)
-          [ -n "$VER" ] || VER=SNAPSHOT
-          echo "ImmortalWrt 版本号: $VER"
-          echo "IMMORTALWRT_VERSION=$VER" >> "$GITHUB_ENV"
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          for f in bin/targets/mediatek/filogic/*sl_3000-emmc*squashfs-sysupgrade.bin \
-                   bin/targets/mediatek/filogic/*sl_3000-emmc*initramfs-kernel.bin; do
-            [ -f "$f" ] || continue
-            base=$(basename "$f")
-            # 在 immortalwrt- 后插入版本号：
-            # immortalwrt-25.12.2-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin
-            new="${base/immortalwrt-/immortalwrt-${VER}-}"
-            cp "$f" "$GITHUB_WORKSPACE/out/$new"
-          done
-          (cd "$GITHUB_WORKSPACE/out" && sha256sum *.bin > sha256sums.txt)
-          ls -la "$GITHUB_WORKSPACE/out/"
-
-      - name: 上传固件 (Artifact)
-        uses: actions/upload-artifact@v4
-        with:
-          name: sl3000-immortalwrt-${{ env.IMMORTALWRT_VERSION }}
-          path: out/
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: 发布 Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SRC_REF: ${{ needs.resolve.outputs.ref }}
-        run: |
-          TAG="v${IMMORTALWRT_VERSION}-$(date +%Y.%m.%d-%H%M)"
-          gh release create "$TAG" out/*.bin out/sha256sums.txt \
-            --title "SL-3000 ImmortalWrt ${IMMORTALWRT_VERSION} $TAG" \
-            --notes "自动构建产物（ImmortalWrt ${IMMORTALWRT_VERSION}，tag: ${SRC_REF}，MT7981B + MT7976CN）。
-
-          设备：sl_3000-emmc（eMMC，U-Boot + GPT: kernel 32M / rootfs 2G / storage）
-          预装：luci-theme-argon、luci-app-wol（自动含 etherwake）
-          默认设置：network.lan.ip6ifaceid=eui64（LAN IPv6 后缀按 MAC 生成）
-          无线：EEPROM 读取本机 SPI-NOR Factory 分区，mt7981-wo-firmware 已内置
-
-          刷机：U-Boot WebUI 刷入 immortalwrt-${IMMORTALWRT_VERSION}-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin 即可（不保留旧配置）。" \
-            --latest
-          echo "Release $TAG 已发布"
+  # 每天北京时间 10:00 检查上游是否发布了未发布过的新正式 tag（CNB 定时任务按 Asia/Shanghai 时区）
+  "crontab: 0 10 * * *": *sl3000-build
+  # 页面手动触发（CNB 分支页「手动触发」/自定义按钮事件 web_trigger）
+  web_trigger: *sl3000-build
