@@ -13,5 +13,10 @@ if [ -f "$LIST" ]; then
 		-e "s#https://downloads.immortalwrt.org#$MIRROR#g" \
 		-e "s#https://mirrors.vsean.net/openwrt#$MIRROR#g" \
 		"$LIST"
+	# 25.12.2 上游没有生成 video 索引（packages.adb 404），删除该行避免 apk update 报错/警告
+	if grep -q '/video/packages\.adb$' "$LIST"; then
+		grep -v '/video/packages\.adb$' "$LIST" > "$LIST.tmp"
+		mv "$LIST.tmp" "$LIST"
+	fi
 fi
 exit 0
