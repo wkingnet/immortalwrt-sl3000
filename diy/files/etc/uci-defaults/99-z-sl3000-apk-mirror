@@ -1,0 +1,17 @@
+#!/bin/sh
+# SL-3000: 默认 apk 软件源改为 mirrors.cernet.edu.cn 的 ImmortalWrt 镜像
+# 本脚本按文件名排在 99-default-settings-chinese 之后执行，覆盖它设置的 mirrors.vsean.net/openwrt
+MIRROR="https://mirrors.cernet.edu.cn/immortalwrt"
+LIST="/etc/apk/repositories.d/distfeeds.list"
+
+uci -q get system.@imm_init[0] >/dev/null 2>&1 || uci -q add system imm_init
+uci -q set system.@imm_init[0].apk_mirror="$MIRROR"
+uci -q commit system
+
+if [ -f "$LIST" ]; then
+	sed -i.bak \
+		-e "s#https://downloads.immortalwrt.org#$MIRROR#g" \
+		-e "s#https://mirrors.vsean.net/openwrt#$MIRROR#g" \
+		"$LIST"
+fi
+exit 0

@@ -28,7 +28,7 @@
 ├── .github/workflows/   # GitHub Actions 云编译 workflow（定时检测上游新正式 tag）
 ├── .cnb.yml             # cnb.cool 的云原生构建配置（按 CNB 语法编写，功能等价于 GitHub Actions workflow）
 ├── configs/             # 编译配置（目标设备 + 额外软件包）
-├── diy/files/           # 并入固件 rootfs 的默认配置（LAN IPv6 后缀 eui64）
+├── diy/files/           # 并入固件 rootfs 的默认配置（LAN IPv6 后缀 eui64、apk 软件源镜像）
 ├── patch/               # SL-3000 设备支持补丁与 DTS
 └── README.md
 ```
