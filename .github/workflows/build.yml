@@ -12,7 +12,6 @@ on:
     branches: [main]
     paths-ignore:
       - 'README.md'
-      - 'wiki/**'
   # 每天 UTC 02:00（北京时间 10:00）检查上游是否发布了新的正式 tag（任意 vX.Y.Z，如 25.12.x / 26.x.y），
   # 有且尚未发布过本仓库 Release 时自动构建
   schedule:

@@ -2,23 +2,23 @@
 
 为司络 **SL-3000**（MT7981B + MT7976CN，1G RAM + 32M SPI-NOR + 128G eMMC）构建 **ImmortalWrt** 固件（eMMC + U-Boot 布局，`sl_3000-emmc`）：基于 **[上游最新正式版 tag](https://github.com/immortalwrt/immortalwrt/tags)**，每天定时检查，上游发布新正式 tag 就自动构建；也支持本地构建（Linux / WSL2 / Docker）。
 
-## 完整说明文档（`wiki/` 目录）
+## 完整说明文档（GitHub Wiki）
 
-👉 **[SL-3000 固件文档 · 首页](wiki/README.md)**
+👉 **[SL-3000 固件文档 · Wiki 首页](https://github.com/wkingnet/immortalwrt-sl3000/wiki)**
 
 | 文档章节 | 直达链接 |
 | --- | --- |
-| 固件特性、额外加入的软件包 | [固件特性](wiki/固件特性.md) · [额外加入的软件包](wiki/固件特性.md#额外加入的软件包) |
-| 目录结构 | [目录结构](wiki/目录结构.md) |
-| 刷机前提（硬件、eMMC GPT 分区、无线校准） | [刷机前提](wiki/刷机前提.md) |
-| 刷机步骤（从原厂固件开始 / U-Boot WebUI / sysupgrade） | [刷机步骤](wiki/刷机步骤.md) |
-| 刷后验证 | [刷后验证](wiki/刷后验证.md) |
-| 固件升级（小版本 / 跨大版本） | [固件升级](wiki/固件升级.md) |
-| GitHub Actions 云编译 | [GitHub Actions 云编译](wiki/GitHub-Actions-云编译.md) |
-| 本地构建（Linux / WSL2 / Docker） | [本地构建](wiki/本地构建.md) |
-| 定制固件 | [定制固件](wiki/定制固件.md) |
-| 技术细节 | [技术细节](wiki/技术细节.md) |
-| 排错 FAQ | [排错 FAQ](wiki/排错-FAQ.md) |
+| 固件特性、额外加入的软件包 | [固件特性](https://github.com/wkingnet/immortalwrt-sl3000/wiki/固件特性) · [额外加入的软件包](https://github.com/wkingnet/immortalwrt-sl3000/wiki/固件特性#额外加入的软件包) |
+| 目录结构 | [目录结构](https://github.com/wkingnet/immortalwrt-sl3000/wiki/目录结构) |
+| 刷机前提（硬件、eMMC GPT 分区、无线校准） | [刷机前提](https://github.com/wkingnet/immortalwrt-sl3000/wiki/刷机前提) |
+| 刷机步骤（从原厂固件开始 / U-Boot WebUI / sysupgrade） | [刷机步骤](https://github.com/wkingnet/immortalwrt-sl3000/wiki/刷机步骤) |
+| 刷后验证 | [刷后验证](https://github.com/wkingnet/immortalwrt-sl3000/wiki/刷后验证) |
+| 固件升级（小版本 / 跨大版本） | [固件升级](https://github.com/wkingnet/immortalwrt-sl3000/wiki/固件升级) |
+| GitHub Actions 云编译 | [GitHub Actions 云编译](https://github.com/wkingnet/immortalwrt-sl3000/wiki/GitHub-Actions-云编译) |
+| 本地构建（Linux / WSL2 / Docker） | [本地构建](https://github.com/wkingnet/immortalwrt-sl3000/wiki/本地构建) |
+| 定制固件 | [定制固件](https://github.com/wkingnet/immortalwrt-sl3000/wiki/定制固件) |
+| 技术细节 | [技术细节](https://github.com/wkingnet/immortalwrt-sl3000/wiki/技术细节) |
+| 排错 FAQ | [排错 FAQ](https://github.com/wkingnet/immortalwrt-sl3000/wiki/排错-FAQ) |
 
 ## 仓库内容
 
@@ -43,7 +43,7 @@
 - dailook：hanwckf/immortalwrt-mt798x [PR #352](https://github.com/hanwckf/immortalwrt-mt798x/pull/352)（SL-3000 DTS、02_network、caldata）
 - [wuhanhao456/sl3000-openwrt](https://github.com/wuhanhao456/sl3000-openwrt)、shenzt68/Actions-OpenWrt-Nginx PR #12（24.10 主线 DTS / 云编译）
 - [Sonui 的手账：给 SL3000 刷 ImmortalWrt](https://blog.sonui.cn/notes/sl3000-immortalwrt/)
-- [qingmuhy744/Kwrt · devices/sl3000_emmc/README.md](https://github.com/qingmuhy744/Kwrt/blob/25.12/devices/sl3000_emmc/README.md)：SL-3000 eMMC 的硬件与 eMMC GPT / SPI-NOR 分区前提（[刷机前提](wiki/刷机前提.md) 一节据此整理）
+- [qingmuhy744/Kwrt · devices/sl3000_emmc/README.md](https://github.com/qingmuhy744/Kwrt/blob/25.12/devices/sl3000_emmc/README.md)：SL-3000 eMMC 的硬件与 eMMC GPT / SPI-NOR 分区前提（Wiki「刷机前提」一节据此整理）
 - OpenWrt / ImmortalWrt / mt76 上游项目
 
 ## 免责声明
