@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: build-sl3000
@@ -220,3 +221,32 @@ jobs:
           刷机：U-Boot WebUI 刷入 immortalwrt-${IMMORTALWRT_VERSION}-mediatek-filogic-sl_3000-emmc-squashfs-sysupgrade.bin 即可（不保留旧配置）。" \
             --latest
           echo "Release $TAG 已发布"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+      # 编译并发布成功后，清理之前的 Release 和 Actions 运行记录（含 Artifacts），只保留本次结果
+      - name: 清理旧 Release 和 Actions 编译记录
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "保留当前 Release: $RELEASE_TAG（Run ID: $GITHUB_RUN_ID）"
+
+          # 删除除本次以外的旧 Release（同时删除对应 tag）
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName \
+            --jq '.[].tagName' | while read -r tag; do
+              [ -z "$tag" ] && continue
+              [ "$tag" = "$RELEASE_TAG" ] && continue
+              echo "删除旧 Release: $tag"
+              gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+            done
+
+          # 删除已完成的旧 Actions 运行记录（连同其 Artifacts 一起释放空间）
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --limit 1000 \
+            --json databaseId,status \
+            --jq '.[] | select(.status == "completed") | .databaseId' | while read -r id; do
+              [ -z "$id" ] && continue
+              [ "$id" = "$GITHUB_RUN_ID" ] && continue
+              echo "删除旧 Actions 运行记录: $id"
+              gh run delete "$id" --repo "$GITHUB_REPOSITORY" || true
+            done
+          echo "清理完成"
