@@ -26,6 +26,7 @@
 .
 ├── 原厂固件刷机/        # 从原厂固件首次刷机用（开 SSH 配置备份、U-Boot、eMMC GPT）
 ├── .github/workflows/   # GitHub Actions 云编译 workflow（定时检测上游新正式 tag）
+├── .cnb.yml             # cnb.cool 的云原生构建配置（内容复制自 .github/workflows/build.yml）
 ├── configs/             # 编译配置（目标设备 + 额外软件包）
 ├── diy/files/           # 并入固件 rootfs 的默认配置（LAN IPv6 后缀 eui64）
 ├── patch/               # SL-3000 设备支持补丁与 DTS
